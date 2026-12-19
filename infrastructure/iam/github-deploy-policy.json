@@ -10,6 +10,7 @@
         "cloudformation:DescribeChangeSet",
         "cloudformation:DescribeStacks",
         "cloudformation:DescribeStackEvents",
+        "cloudformation:DescribeStackResource",
         "cloudformation:DeleteChangeSet",
         "cloudformation:GetTemplate",
         "cloudformation:GetTemplateSummary",
@@ -17,7 +18,10 @@
         "cloudformation:CreateStack",
         "cloudformation:UpdateStack"
       ],
-      "Resource": "arn:aws:cloudformation:ap-south-1:042261826811:stack/frostlink-*/*"
+      "Resource": [
+        "arn:aws:cloudformation:ap-south-1:042261826811:stack/frostlink-*/*",
+        "arn:aws:cloudformation:ap-south-1:042261826811:stack/aws-sam-cli-managed-default/*"
+      ]
     },
     {
       "Sid": "CloudFormationTransform",
