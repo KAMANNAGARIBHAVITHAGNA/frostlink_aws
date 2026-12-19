@@ -1,0 +1,152 @@
+from dataclasses import dataclass
+import re
+from typing import Iterable, Optional
+
+from django.conf import settings
+
+
+class AppError(Exception):
+    def __init__(
+        self,
+        status_code: int,
+        code: str,
+        message: str,
+        refresh_required: bool = False,
+        retry_after: Optional[int] = None,
+    ):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+        self.refresh_required = refresh_required
+        self.retry_after = retry_after
+
+
+@dataclass(frozen=True)
+class Actor:
+    user_id: str
+    display_name: str
+    role: str
+    scope_id: Optional[str] = None
+    is_demo: bool = True
+
+    def to_dict(self, key: str = "") -> dict:
+        data = {
+            "userId": self.user_id,
+            "displayName": self.display_name,
+            "role": self.role,
+            "isDemo": self.is_demo,
+        }
+        if key:
+            data["key"] = key
+        if self.scope_id:
+            data["scopeId"] = self.scope_id
+        return data
+
+
+DEMO_ACTORS: dict[str, Actor] = {
+    "coord-central": Actor(
+        user_id="demo-coord-central",
+        display_name="Meera Nair (Demo)",
+        role="COLLECTION_COORDINATOR",
+        scope_id="pt-central",
+    ),
+    "shelter-north": Actor(
+        user_id="demo-shelter-north",
+        display_name="Rohan Verma (Demo)",
+        role="SHELTER_COORDINATOR",
+        scope_id="sh-north",
+    ),
+    "vol-asha": Actor(
+        user_id="demo-vol-asha",
+        display_name="Asha Patel (Demo)",
+        role="VOLUNTEER",
+    ),
+    "vol-kabir": Actor(
+        user_id="demo-vol-kabir",
+        display_name="Kabir Sen (Demo)",
+        role="VOLUNTEER",
+    ),
+    "admin": Actor(
+        user_id="demo-admin",
+        display_name="System Admin (Demo)",
+        role="ADMIN",
+    ),
+}
+
+VOLUNTEER_PATTERN = re.compile(r"^vol-[a-zA-Z0-9_-]{1,32}$")
+
+
+def resolve_actor(headers: dict[str, str]) -> Actor:
+    # 1. Check opaque backend session token (Authorization: Bearer <token>)
+    auth_header = headers.get("authorization", "").strip()
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+        if token:
+            from .models import AuthSession
+
+            session = AuthSession.objects.select_related("user").filter(token=token).first()
+            if not session:
+                raise AppError(401, "UNAUTHENTICATED", "Invalid or expired session token.")
+            user = session.user
+            if user.account_status != "ACTIVE":
+                raise AppError(403, "ACCOUNT_DEACTIVATED", "This account has been deactivated.")
+            return Actor(
+                user_id=user.user_id,
+                display_name=user.display_name,
+                role=user.role,
+                scope_id=user.scope_id or None,
+                is_demo=(user.auth_provider == "local-demo"),
+            )
+
+    if settings.FROSTLINK_AUTH_MODE == "cognito":
+        # Trusted claims forwarded exclusively by API Gateway HTTP API JWT authorizer via lambda_handler.
+        sub = headers.get("x-cognito-sub", "").strip()
+        if not sub:
+            raise AppError(401, "UNAUTHENTICATED", "Verified Cognito JWT token is required.")
+        raw_role = headers.get("x-cognito-role", "VOLUNTEER").strip().upper()
+        valid_roles = {"COLLECTION_COORDINATOR", "SHELTER_COORDINATOR", "VOLUNTEER", "ADMIN"}
+        role = raw_role if raw_role in valid_roles else "VOLUNTEER"
+        display_name = (
+            headers.get("x-cognito-name", "").strip()
+            or headers.get("x-cognito-email", "").strip()
+            or f"User {sub[:8]}"
+        )
+        scope_id = headers.get("x-cognito-scope", "").strip() or None
+        return Actor(
+            user_id=sub,
+            display_name=display_name,
+            role=role,
+            scope_id=scope_id,
+            is_demo=False,
+        )
+
+    raw_key = headers.get("x-demo-actor", "").strip()
+    if not raw_key:
+        raise AppError(
+            401,
+            "UNAUTHENTICATED",
+            "Missing authentication. Sign in or provide x-demo-actor in local demo mode.",
+        )
+
+    if raw_key in DEMO_ACTORS:
+        return DEMO_ACTORS[raw_key]
+
+    if VOLUNTEER_PATTERN.match(raw_key):
+        return Actor(
+            user_id=f"demo-{raw_key}",
+            display_name=f"Volunteer {raw_key[4:]} (Demo)",
+            role="VOLUNTEER",
+            is_demo=True,
+        )
+
+    raise AppError(401, "UNAUTHENTICATED", "Unknown demo actor identifier.")
+
+
+def require_role(actor: Actor, allowed: Iterable[str], action_label: str) -> None:
+    if actor.role not in allowed:
+        raise AppError(
+            403,
+            "FORBIDDEN",
+            f"Role {actor.role} is not authorized to {action_label}.",
+        )

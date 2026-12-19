@@ -1,0 +1,171 @@
+@import "tailwindcss";
+
+:root {
+  --color-bg: #F6F7F3;
+  --color-surface: #FFFFFF;
+  --color-surface-subtle: #EDF1EE;
+  --color-surface-sunken: #E4EBE7;
+  --color-obsidian: #0E1C26;
+  --color-obsidian-soft: #162A38;
+
+  --color-border: #D6DFDA;
+  --color-border-strong: #B6C5BD;
+
+  --color-ink: #122230;
+  --color-ink-secondary: #425560;
+  --color-ink-muted: #5A6C76;
+
+  --color-primary: #1B4B5A;
+  --color-primary-hover: #143944;
+  --color-primary-soft: #E5EFF2;
+
+  --color-evergreen: #1E6B52;
+  --color-evergreen-soft: #E7F4EE;
+  --color-warm: #C2712C;
+  --color-warm-soft: #FCF2E6;
+
+  --color-success: #1D6E49;
+  --color-success-bg: #E9F5EF;
+  --color-warning: #92520F;
+  --color-warning-bg: #FCF3E3;
+  --color-danger: #A62626;
+  --color-danger-bg: #FBECEC;
+
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display-serif: "Instrument Serif", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-bg);
+    color: var(--color-ink);
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  a:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+}
+
+.font-serif-accent {
+  font-family: var(--font-display-serif);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle architectural dot grid for hero background */
+.frost-grid-bg {
+  background-image: radial-gradient(rgba(18, 34, 48, 0.085) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+/* Animated SVG dash flow */
+@keyframes frostDash {
+  to {
+    stroke-dashoffset: -36;
+  }
+}
+
+.svg-flow-line {
+  animation: frostDash 2.2s linear infinite;
+}
+
+.svg-flow-line-slow {
+  animation: frostDash 3.6s linear infinite;
+}
+
+@keyframes pulseRing {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.28);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.28);
+    opacity: 0;
+  }
+}
+
+.svg-pulse-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pulseRing 2.6s ease-out infinite;
+}
+
+/* Animated drifting snowflakes */
+@keyframes snowflakeFall {
+  0% {
+    transform: translate3d(0, -40px, 0);
+  }
+  25% {
+    transform: translate3d(var(--snow-sway, 20px), 24vh, 0);
+  }
+  50% {
+    transform: translate3d(calc(var(--snow-sway, 20px) * -0.6), 50vh, 0);
+  }
+  75% {
+    transform: translate3d(calc(var(--snow-sway, 20px) * 0.8), 76vh, 0);
+  }
+  100% {
+    transform: translate3d(0, 108vh, 0);
+  }
+}
+
+@keyframes snowflakeSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.snowflake-fall {
+  animation: snowflakeFall linear infinite;
+  will-change: transform;
+}
+
+.snowflake-spin {
+  animation: snowflakeSpin 18s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .svg-flow-line,
+  .svg-flow-line-slow,
+  .svg-pulse-ring,
+  .snowflake-fall,
+  .snowflake-spin {
+    animation: none !important;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
