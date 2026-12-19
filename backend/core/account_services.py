@@ -1,0 +1,323 @@
+import re
+import secrets
+import uuid
+
+from django.contrib.auth.hashers import check_password, make_password
+from django.db import transaction
+
+from .auth import Actor, AppError, require_role
+from .models import AuditEvent, AuthSession, UserProfile
+
+SELF_REGISTER_ROLES = {"VOLUNTEER", "COLLECTION_COORDINATOR", "SHELTER_COORDINATOR"}
+ALL_ROLES = {"VOLUNTEER", "COLLECTION_COORDINATOR", "SHELTER_COORDINATOR", "ADMIN"}
+VALID_STATUSES = {"ACTIVE", "DEACTIVATED"}
+PHONE_RE = re.compile(r"^[+0-9()\-\s]{7,24}$")
+SPECIAL_CHAR_RE = re.compile(r"[^A-Za-z0-9]")
+
+
+def _is_strong_password(password: str) -> bool:
+    return (
+        len(password) >= 10
+        and any(c.isupper() for c in password)
+        and any(c.islower() for c in password)
+        and any(c.isdigit() for c in password)
+        and bool(SPECIAL_CHAR_RE.search(password))
+    )
+
+
+def default_notifications_for_role(role: str) -> dict[str, bool]:
+    if role == "COLLECTION_COORDINATOR":
+        return {
+            "newReservations": True,
+            "stockChanges": True,
+            "cancellations": True,
+            "deliveryAcknowledgements": True,
+        }
+    if role == "SHELTER_COORDINATOR":
+        return {
+            "allocatedReservations": True,
+            "pickupUpdates": True,
+            "deliveryCompleted": True,
+            "requestFulfilment": True,
+        }
+    if role == "ADMIN":
+        return {
+            "newReservations": True,
+            "cancellations": True,
+            "deliveryCompleted": True,
+            "roleChanges": True,
+        }
+    return {
+        "reservationConfirmations": True,
+        "conflictAlerts": True,
+        "pickupReminders": True,
+        "deliveryUpdates": True,
+        "cancellations": True,
+    }
+
+
+def signup_user(payload: dict, correlation_id: str) -> tuple[str, dict]:
+    email = str(payload.get("email") or "").strip().lower()
+    if not email or "@" not in email or len(email) > 180:
+        raise AppError(400, "INVALID_EMAIL", "A valid email address is required.")
+    password = str(payload.get("password") or "")
+    if not _is_strong_password(password):
+        raise AppError(
+            400,
+            "WEAK_PASSWORD",
+            "Password must be at least 10 characters and include uppercase, lowercase, a number, and a special character.",
+        )
+    full_name = str(payload.get("fullName") or "").strip()
+    if not full_name or len(full_name) > 120:
+        raise AppError(400, "INVALID_NAME", "Full name is required.")
+    display_name = str(payload.get("displayName") or full_name.split()[0]).strip()[:80]
+    phone = str(payload.get("phone") or "").strip()
+    if phone and not PHONE_RE.match(phone):
+        raise AppError(400, "INVALID_PHONE", "Phone number format is invalid.")
+
+    # SECURITY: Never allow self-registration as ADMIN.
+    role = str(payload.get("role") or "VOLUNTEER").upper()
+    if role not in SELF_REGISTER_ROLES:
+        raise AppError(
+            403,
+            "FORBIDDEN_ROLE",
+            "Self-registration is limited to Volunteer, Collection Coordinator, or Shelter Coordinator.",
+        )
+
+    scope_id = str(payload.get("scopeId") or "").strip()[:64]
+    if role == "VOLUNTEER":
+        scope_id = ""
+
+    if UserProfile.objects.filter(email=email).exists():
+        raise AppError(409, "EMAIL_EXISTS", "An account with this email already exists.")
+
+    user_id = f"usr-{uuid.uuid4().hex[:10]}"
+    with transaction.atomic():
+        user = UserProfile.objects.create(
+            user_id=user_id,
+            email=email,
+            email_verified=False,
+            password_hash=make_password(password),
+            full_name=full_name,
+            display_name=display_name,
+            phone=phone,
+            role=role,
+            organisation="FrostLink Relief Network (Demo)",
+            scope_id=scope_id,
+            account_status="ACTIVE",
+            auth_provider="local-demo",
+            notification_prefs=default_notifications_for_role(role),
+        )
+        token = f"fl_{secrets.token_urlsafe(32)}"
+        AuthSession.objects.create(token=token, user=user)
+        AuditEvent.objects.create(
+            event_id=f"evt-{uuid.uuid4().hex[:10]}",
+            target_entity_type="USER",
+            target_entity_id=user_id,
+            action="USER_REGISTERED",
+            actor_id=user_id,
+            actor_name=display_name,
+            actor_role=role,
+            new_state=f"ACTIVE ({role})",
+            correlation_id=correlation_id,
+            reason=f"Account registered as {role}",
+        )
+        return token, user.to_safe_dict()
+
+
+def login_user(payload: dict, correlation_id: str) -> tuple[str, dict]:
+    email = str(payload.get("email") or "").strip().lower()
+    password = str(payload.get("password") or "")
+    if not email or not password:
+        raise AppError(400, "INVALID_CREDENTIALS", "Email and password are required.")
+
+    user = UserProfile.objects.filter(email=email).first()
+    if not user or not check_password(password, user.password_hash):
+        raise AppError(401, "INVALID_CREDENTIALS", "Invalid email or password.")
+    if user.account_status != "ACTIVE":
+        raise AppError(403, "ACCOUNT_DEACTIVATED", "This account has been deactivated by an administrator.")
+
+    token = f"fl_{secrets.token_urlsafe(32)}"
+    AuthSession.objects.create(token=token, user=user)
+    AuditEvent.objects.create(
+        event_id=f"evt-{uuid.uuid4().hex[:10]}",
+        target_entity_type="USER",
+        target_entity_id=user.user_id,
+        action="USER_SIGNED_IN",
+        actor_id=user.user_id,
+        actor_name=user.display_name,
+        actor_role=user.role,
+        correlation_id=correlation_id,
+        reason="Session started",
+    )
+    return token, user.to_safe_dict()
+
+
+def logout_session(headers: dict[str, str]) -> None:
+    auth_header = headers.get("authorization", "").strip()
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+        if token:
+            AuthSession.objects.filter(token=token).delete()
+
+
+def get_profile_for_actor(actor: Actor) -> dict:
+    user = UserProfile.objects.filter(user_id=actor.user_id).first()
+    if user:
+        return user.to_safe_dict()
+    # Fallback safe representation for synthetic concurrency test actors
+    return {
+        "userId": actor.user_id,
+        "email": f"{actor.user_id}@demo.frostlink.local",
+        "emailVerified": False,
+        "fullName": actor.display_name,
+        "displayName": actor.display_name,
+        "phone": "",
+        "role": actor.role,
+        "organisation": "FrostLink Relief Network (Demo)",
+        "scopeId": actor.scope_id or "",
+        "accountStatus": "ACTIVE",
+        "authProvider": "local-demo",
+        "notificationPrefs": default_notifications_for_role(actor.role),
+        "permissions": [],
+        "createdAt": "",
+        "updatedAt": "",
+        "isDemo": True,
+    }
+
+
+def update_own_profile(actor: Actor, payload: dict, correlation_id: str) -> dict:
+    # SECURITY: explicitly reject self-elevation attempts
+    forbidden_keys = {"role", "userId", "scopeId", "organisation", "accountStatus"}
+    attempted = forbidden_keys.intersection(payload.keys())
+    if attempted:
+        raise AppError(
+            403,
+            "FORBIDDEN_FIELD",
+            f"You cannot modify admin-controlled field(s): {', '.join(sorted(attempted))}.",
+        )
+
+    user = UserProfile.objects.filter(user_id=actor.user_id).first()
+    if not user:
+        raise AppError(404, "USER_NOT_FOUND", "User profile record not found.")
+
+    if "fullName" in payload:
+        full_name = str(payload["fullName"] or "").strip()
+        if not full_name or len(full_name) > 120:
+            raise AppError(400, "INVALID_NAME", "Full name must be 1–120 characters.")
+        user.full_name = full_name
+    if "displayName" in payload:
+        display_name = str(payload["displayName"] or "").strip()
+        if not display_name or len(display_name) > 80:
+            raise AppError(400, "INVALID_NAME", "Display name must be 1–80 characters.")
+        user.display_name = display_name
+    if "phone" in payload:
+        phone = str(payload["phone"] or "").strip()
+        if phone and not PHONE_RE.match(phone):
+            raise AppError(400, "INVALID_PHONE", "Phone number format is invalid.")
+        user.phone = phone
+
+    user.save()
+    AuditEvent.objects.create(
+        event_id=f"evt-{uuid.uuid4().hex[:10]}",
+        target_entity_type="USER",
+        target_entity_id=user.user_id,
+        action="PROFILE_UPDATED",
+        actor_id=user.user_id,
+        actor_name=user.display_name,
+        actor_role=user.role,
+        correlation_id=correlation_id,
+        reason="Updated permitted personal profile details",
+    )
+    return user.to_safe_dict()
+
+
+def update_own_notifications(actor: Actor, payload: dict, correlation_id: str) -> dict:
+    user = UserProfile.objects.filter(user_id=actor.user_id).first()
+    if not user:
+        raise AppError(404, "USER_NOT_FOUND", "User profile record not found.")
+
+    allowed = set(default_notifications_for_role(user.role).keys())
+    prefs = dict(user.notification_prefs or default_notifications_for_role(user.role))
+    for k, v in payload.items():
+        if k in allowed and isinstance(v, bool):
+            prefs[k] = v
+    user.notification_prefs = prefs
+    user.save()
+
+    AuditEvent.objects.create(
+        event_id=f"evt-{uuid.uuid4().hex[:10]}",
+        target_entity_type="USER",
+        target_entity_id=user.user_id,
+        action="NOTIFICATION_PREFS_UPDATED",
+        actor_id=user.user_id,
+        actor_name=user.display_name,
+        actor_role=user.role,
+        correlation_id=correlation_id,
+        reason="Updated role notification preferences",
+    )
+    return user.to_safe_dict()
+
+
+def admin_list_users(actor: Actor, search: str = "", role_filter: str = "") -> list[dict]:
+    require_role(actor, ("ADMIN",), "view registered users")
+    qs = UserProfile.objects.all().order_by("role", "full_name")
+    if role_filter and role_filter != "ALL":
+        qs = qs.filter(role=role_filter.upper())
+    q = search.strip().lower()
+    results = []
+    for u in qs:
+        if q and q not in u.full_name.lower() and q not in u.email.lower() and q not in u.user_id.lower():
+            continue
+        results.append(u.to_safe_dict())
+    return results
+
+
+def admin_update_user(actor: Actor, target_user_id: str, payload: dict, correlation_id: str) -> dict:
+    require_role(actor, ("ADMIN",), "manage user roles and scopes")
+    user = UserProfile.objects.filter(user_id=target_user_id).first()
+    if not user:
+        raise AppError(404, "USER_NOT_FOUND", f"User {target_user_id} not found.")
+
+    # Rule from PRD: No user (including admin) may change their own role to prevent accidental lockout/self-elevation.
+    if target_user_id == actor.user_id and "role" in payload and payload["role"] != user.role:
+        raise AppError(403, "CANNOT_CHANGE_OWN_ROLE", "Administrators cannot change their own role.")
+
+    prev_state = f"{user.role}/{user.account_status}/{user.scope_id}"
+    if "role" in payload:
+        new_role = str(payload["role"]).upper()
+        if new_role not in ALL_ROLES:
+            raise AppError(400, "INVALID_ROLE", f"Invalid role: {new_role}")
+        user.role = new_role
+        user.notification_prefs = default_notifications_for_role(new_role)
+    if "scopeId" in payload:
+        user.scope_id = str(payload["scopeId"] or "").strip()[:64]
+    if "organisation" in payload:
+        org = str(payload["organisation"] or "").strip()[:120]
+        if org:
+            user.organisation = org
+    if "accountStatus" in payload:
+        status = str(payload["accountStatus"]).upper()
+        if status not in VALID_STATUSES:
+            raise AppError(400, "INVALID_STATUS", f"Invalid status: {status}")
+        if target_user_id == actor.user_id and status == "DEACTIVATED":
+            raise AppError(403, "CANNOT_DEACTIVATE_SELF", "You cannot deactivate your own active account.")
+        user.account_status = status
+        if status == "DEACTIVATED":
+            AuthSession.objects.filter(user=user).delete()
+
+    user.save()
+    AuditEvent.objects.create(
+        event_id=f"evt-{uuid.uuid4().hex[:10]}",
+        target_entity_type="USER",
+        target_entity_id=user.user_id,
+        action="ADMIN_USER_UPDATED",
+        actor_id=actor.user_id,
+        actor_name=actor.display_name,
+        actor_role=actor.role,
+        previous_state=prev_state,
+        new_state=f"{user.role}/{user.account_status}/{user.scope_id}",
+        correlation_id=correlation_id,
+        reason=f"Updated by admin {actor.display_name}",
+    )
+    return user.to_safe_dict()

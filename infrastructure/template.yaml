@@ -1,0 +1,244 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  FrostLink — Cost-optimised Winter Relief Coordination backend
+  (API Gateway HTTP API with throttling, Python arm64 Lambda monolith,
+  Amazon DynamoDB single table with TransactWriteItems and TTL,
+  Amazon Cognito User Pool with restricted WriteAttributes, and CloudWatch Logs).
+
+Parameters:
+  Environment:
+    Type: String
+    Default: demo
+    AllowedValues:
+      - dev
+      - demo
+      - prod
+    Description: Deployment environment (controls PITR backups and tagging).
+  AllowedOrigin:
+    Type: String
+    Default: http://localhost:3000
+    Description: Exact allowed CORS origin for the deployed frontend (never '*' in demo/prod).
+  Owner:
+    Type: String
+    Default: frostlink-team
+    Description: Owner tag for cost tracking and lifecycle management.
+
+Conditions:
+  EnablePitr: !Equals [!Ref Environment, prod]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 10
+    MemorySize: 256
+    Architectures:
+      - arm64
+    Tags:
+      Project: FrostLink
+      Environment: !Ref Environment
+      Owner: !Ref Owner
+      Purpose: winter-relief-api
+
+Resources:
+  FrostLinkTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'frostlink-${Environment}-table'
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [EnablePitr, true, false]
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Project
+          Value: FrostLink
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Owner
+          Value: !Ref Owner
+        - Key: Purpose
+          Value: single-table-store
+
+  FrostLinkUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub 'frostlink-${Environment}-users'
+      AutoVerifiedAttributes:
+        - email
+      UsernameAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 10
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+      Schema:
+        - Name: role
+          AttributeDataType: String
+          Mutable: true
+        - Name: scopeId
+          AttributeDataType: String
+          Mutable: true
+      UserPoolTags:
+        Project: FrostLink
+        Environment: !Ref Environment
+        Owner: !Ref Owner
+
+  FrostLinkUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub 'frostlink-${Environment}-web'
+      UserPoolId: !Ref FrostLinkUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      # Prevent users from self-elevating custom:role or custom:scopeId
+      ReadAttributes:
+        - email
+        - email_verified
+        - name
+        - phone_number
+        - custom:role
+        - custom:scopeId
+      WriteAttributes:
+        - email
+        - name
+        - phone_number
+
+  FrostLinkHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 20
+        ThrottlingBurstLimit: 40
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref AllowedOrigin
+        AllowMethods:
+          - GET
+          - POST
+          - PATCH
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+          - Idempotency-Key
+          - x-correlation-id
+        ExposeHeaders:
+          - x-correlation-id
+          - x-idempotency-replayed
+          - Retry-After
+      Auth:
+        DefaultAuthorizer: CognitoAuthorizer
+        Authorizers:
+          CognitoAuthorizer:
+            IdentitySource: '$request.header.Authorization'
+            JwtConfiguration:
+              issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${FrostLinkUserPool}'
+              audience:
+                - !Ref FrostLinkUserPoolClient
+      Tags:
+        Project: FrostLink
+        Environment: !Ref Environment
+        Owner: !Ref Owner
+
+  FrostLinkApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub 'frostlink-${Environment}-api'
+      CodeUri: ../backend
+      Handler: lambda_handler.handler
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          DYNAMODB_TABLE_NAME: !Ref FrostLinkTable
+          AUTH_MODE: cognito
+          DISABLE_DEMO_RESET: 'true'
+          DJANGO_DEBUG: 'false'
+          ALLOWED_ORIGINS: !Ref AllowedOrigin
+          RATE_LIMIT_ENABLED: 'true'
+      # Least-privilege IAM: no dynamodb:Scan, no dynamodb:DeleteItem
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:Query
+                - dynamodb:ConditionCheckItem
+              Resource:
+                - !GetAtt FrostLinkTable.Arn
+      Events:
+        HealthCheckV1:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FrostLinkHttpApi
+            Path: /api/v1/health
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        ApiProxyV1:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FrostLinkHttpApi
+            Path: /api/v1/{proxy+}
+            Method: ANY
+        HealthCheck:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FrostLinkHttpApi
+            Path: /api/health
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        ApiProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FrostLinkHttpApi
+            Path: /api/{proxy+}
+            Method: ANY
+
+  FrostLinkLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/frostlink-${Environment}-api'
+      RetentionInDays: 14
+      Tags:
+        - Key: Project
+          Value: FrostLink
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Owner
+          Value: !Ref Owner
+
+Outputs:
+  ApiBaseUrl:
+    Description: API Gateway HTTP API endpoint URL
+    Value: !Sub 'https://${FrostLinkHttpApi}.execute-api.${AWS::Region}.amazonaws.com'
+  DynamoTableName:
+    Description: DynamoDB single-table name
+    Value: !Ref FrostLinkTable
+  CognitoUserPoolId:
+    Description: Amazon Cognito User Pool ID
+    Value: !Ref FrostLinkUserPool
+  CognitoClientId:
+    Description: Amazon Cognito App Client ID
+    Value: !Ref FrostLinkUserPoolClient
