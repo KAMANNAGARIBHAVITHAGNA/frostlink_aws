@@ -1,0 +1,22 @@
+version = 0.1
+
+[default.global.parameters]
+stack_name = "frostlink-production"
+
+[default.build.parameters]
+template_file = "infrastructure/template.yaml"
+cached = true
+parallel = true
+
+[default.validate.parameters]
+template_file = "infrastructure/template.yaml"
+region = "ap-south-1"
+
+[default.deploy.parameters]
+template_file = "infrastructure/template.yaml"
+stack_name = "frostlink-production"
+region = "ap-south-1"
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+resolve_s3 = true
+parameter_overrides = "Environment=prod AllowedOrigin=http://localhost:3000"
