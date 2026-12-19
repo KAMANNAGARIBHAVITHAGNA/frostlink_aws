@@ -19,4 +19,4 @@ region = "ap-south-1"
 capabilities = "CAPABILITY_IAM"
 confirm_changeset = true
 resolve_s3 = true
-parameter_overrides = "Environment=prod AllowedOrigin=http://localhost:3000"
+parameter_overrides = "Environment=prod AllowedOrigin=https://frostlink-aws.vercel.app"
