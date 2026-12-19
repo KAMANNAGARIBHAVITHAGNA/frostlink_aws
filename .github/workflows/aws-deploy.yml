@@ -51,7 +51,7 @@ jobs:
       - name: Validate & build SAM application
         run: |
           sam validate --template infrastructure/template.yaml --region ap-south-1
-          sam build --template infrastructure/template.yaml --use-container=false
+          sam build --template infrastructure/template.yaml
 
       - name: Check OIDC role configuration
         id: check_oidc

@@ -47,7 +47,7 @@ jobs:
         run: sam validate --template infrastructure/template.yaml --region ${{ vars.AWS_REGION || 'ap-south-1' }}
 
       - name: Build Lambda artifact
-        run: sam build --template infrastructure/template.yaml --use-container=false
+        run: sam build --template infrastructure/template.yaml
 
       - name: Check deployment gate
         id: gate
