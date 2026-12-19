@@ -10,12 +10,12 @@
       "Action": "sts:AssumeRoleWithWebIdentity",
       "Condition": {
         "StringEquals": {
-          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
-        },
-        "StringLike": {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
           "token.actions.githubusercontent.com:sub": [
-            "repo:sujithputta02/frostlink_aws:ref:refs/heads/main",
-            "repo:sujithputta02/frostlink_aws:environment:production"
+            "repo:sujithputta02@183837378/frostlink_aws@1503352319:environment:production",
+            "repo:sujithputta02@183837378/frostlink_aws@1503352319:ref:refs/heads/main",
+            "repo:sujithputta02/frostlink_aws:environment:production",
+            "repo:sujithputta02/frostlink_aws:ref:refs/heads/main"
           ]
         }
       }
