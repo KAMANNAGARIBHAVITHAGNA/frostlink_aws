@@ -1,6 +1,6 @@
 # FrostLink — AWS Architecture (`ap-south-1`)
 
-- **Project:** `042261826811` (`New Project`, new AWS experience)
+- **Project:** `042261826811` (`frostlink`, new AWS experience)
 - **Selected Region:** `ap-south-1` (single-region constraint)
 - **Monthly Spend Limit (hard pause):** `$20.00 USD` (verified in AWS Settings → Billing; current spend: `$0.00`)
 - **Repository / Branch:** `sujithputta02/frostlink_aws` (`main`)
