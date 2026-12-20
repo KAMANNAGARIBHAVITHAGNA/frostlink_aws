@@ -13,7 +13,6 @@ template_file = "infrastructure/template.yaml"
 region = "ap-south-1"
 
 [default.deploy.parameters]
-template_file = "infrastructure/template.yaml"
 stack_name = "frostlink-production"
 region = "ap-south-1"
 capabilities = "CAPABILITY_IAM"

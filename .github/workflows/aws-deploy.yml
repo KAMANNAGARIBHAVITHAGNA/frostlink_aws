@@ -76,6 +76,7 @@ jobs:
         if: steps.check_oidc.outputs.enabled == 'true'
         run: |
           sam deploy \
+            --template-file .aws-sam/build/template.yaml \
             --stack-name frostlink-production \
             --region ap-south-1 \
             --capabilities CAPABILITY_IAM \
