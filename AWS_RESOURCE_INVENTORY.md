@@ -1,17 +1,48 @@
 # FrostLink — AWS Resource Inventory
 
-**Current Deployed Count:** **0 AWS resources exist.**  
-All resources below are **planned** in `infrastructure/template.yaml` and will only be created after explicit owner approval.
+**Last verified:** 2026-12-20  
+**AWS Region:** `ap-south-1` (Asia Pacific — Mumbai)  
+**GitHub Repository:** `sujithputta02/frostlink_aws` (branch: `main`)  
+**CI/CD Auth:** GitHub Actions OIDC (`sts.amazonaws.com`, zero static AWS keys in GitHub)
 
-| Logical ID | Resource Name Pattern | AWS Service | Essential? | Persistence | Tags |
-|---|---|---|---|---|---|
-| `FrostLinkTable` | `frostlink-<env>-table` | DynamoDB (on-demand, TTL) | **Yes** | Persistent (keep for demo; delete after hackathon if desired) | `Project=FrostLink`, `Environment`, `Owner`, `Purpose=single-table-store` |
-| `FrostLinkUserPool` | `frostlink-<env>-users` | Cognito User Pool | **Yes** | Persistent | `Project=FrostLink`, `Environment`, `Owner` |
-| `FrostLinkUserPoolClient` | `frostlink-<env>-web` | Cognito App Client | **Yes** | Persistent | Inherited via User Pool |
-| `FrostLinkHttpApi` | SAM-generated HTTP API | API Gateway HTTP API | **Yes** | Ephemeral (recreatable) | `Project=FrostLink`, `Environment`, `Owner` |
-| `FrostLinkApiFunction` | `frostlink-<env>-api` | Lambda (`python3.12`, `arm64`) | **Yes** | Ephemeral (recreatable) | `Project=FrostLink`, `Environment`, `Owner`, `Purpose=winter-relief-api` |
-| `FrostLinkLogGroup` | `/aws/lambda/frostlink-<env>-api` | CloudWatch Logs (`14d` retention) | **Yes** | Auto-expires after 14d | `Project=FrostLink`, `Environment`, `Owner` |
-| SAM Artifact Bucket | `aws-sam-cli-managed-default-*` | S3 (created by `--resolve-s3`) | Temp (deploy only) | Temporary — safe to empty & delete post-demo | Standard SAM tags |
-| Vercel Project | `frostlink-frontend` | Vercel (external free tier) | **Yes** (hybrid) | External — no AWS charge | N/A |
+---
 
-**Banned / Absent Resources:** `0` NAT Gateways, `0` EC2 instances, `0` RDS/Aurora databases, `0` ElastiCache/Redis clusters, `0` OpenSearch domains, `0` EKS clusters.
+## Deployed Resources
+
+| Service | Resource Name / Identifier | Configuration |
+|---|---|---|
+| **Amazon API Gateway (HTTP API)** | `https://10htiqzr42.execute-api.ap-south-1.amazonaws.com` | JWT Authorizer (`CognitoAuthorizer`), throttling `20 req/s` (`40` burst), CORS restricted to `https://frostlink-aws.vercel.app`, unauthenticated `OPTIONS` & `/api/v1/health` |
+| **AWS Lambda** | `frostlink-prod-api` | `python3.12`, `arm64`, `256 MB`, `10s` timeout, no provisioned concurrency |
+| **Amazon DynamoDB** | `frostlink-prod-table` | Single-table (`PK`/`SK`), `PAY_PER_REQUEST`, encryption at rest (`SSE`), PITR enabled (`prod`), TTL on `expiresAt` |
+| **Amazon Cognito User Pool** | `ap-south-1_zrP4y5Gh0` (`frostlink-prod-users`) | Email sign-in, auto-verified email, password policy (min 10 chars, upper/lower/number), restricted `WriteAttributes` (prevents self-elevation) |
+| **Amazon Cognito App Client** | `4trim9b323lai45fnhpb0i4ek8` (`frostlink-prod-web`) | `ALLOW_USER_SRP_AUTH`, `ALLOW_REFRESH_TOKEN_AUTH`, no client secret |
+| **Amazon CloudWatch Logs** | `/aws/lambda/frostlink-prod-api` | `14`-day log retention |
+| **AWS IAM (Deploy Role)** | `frostlink-github-deploy` | OIDC trust restricted to `sujithputta02/frostlink_aws` |
+| **Frontend Hosting (Vercel)** | `https://frostlink-aws.vercel.app` | Next.js 15 static export connected to API Gateway + Cognito via `NEXT_PUBLIC_*` env vars |
+
+---
+
+## DynamoDB Single-Table Partitions
+
+All operational and user data uses strongly consistent reads (`ConsistentRead=True`), **no `dynamodb:Scan`**, and **no `dynamodb:DeleteItem`**:
+
+| Partition (`PK`) | Sort Key (`SK`) | Purpose |
+|---|---|---|
+| `USER#<subId>` | `PROFILE` | User profile, role, operational scope, notification prefs |
+| `INDEX#USERS` | `USER#<subId>` | Scan-free Admin user directory (`Query`) |
+| `GRANT#EMAIL` | `<email>` | Pre-authorized email-to-role grants |
+| `META#SEED` | `V1` | One-time atomic seed marker |
+| `COLL#POINTS` | `POINT#<pointId>` | Collection points |
+| `COLL#INVENTORY` | `<pointId>#<itemType>` | Usable, available, reserved, damaged counts + `version` |
+| `COLL#SHELTERS` | `SHELTER#<shelterId>` | Shelters |
+| `COLL#REQUESTS` | `REQUEST#<requestId>` | Shelter requests + optimistic `version` |
+| `COLL#RESERVATIONS` | `RES#<reservationId>` | Reservations + lifecycle state & `version` |
+| `COLL#AUDIT` | `<ISO8601>#<eventId>` | Immutable audit trail (newest first) |
+| `IDEMP#<actorId>` | `<idempotencyKey>` | Reservation deduplication (72h TTL) |
+| `RATE#<actorId>#<cat>` | `<minuteBucket>` | Per-identity rate limit bucket (1h TTL) |
+
+---
+
+## Explicitly Avoided (Cost Protection)
+
+No EC2, RDS, NAT Gateway, EKS, OpenSearch, ElastiCache, Lambda@Edge, or provisioned concurrency are deployed.

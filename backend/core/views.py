@@ -399,10 +399,18 @@ def my_reservations(request: HttpRequest) -> JsonResponse:
             items = ddb.list_reservations()
             if actor.role == "VOLUNTEER":
                 items = [r for r in items if r["volunteerId"] == actor.user_id]
+            elif actor.role == "SHELTER_COORDINATOR" and actor.scope_id:
+                items = [r for r in items if r["shelterId"] == actor.scope_id]
+            elif actor.role == "COLLECTION_COORDINATOR" and actor.scope_id:
+                items = [r for r in items if r["pointId"] == actor.scope_id]
             return _respond({"reservations": items, "correlationId": corr_id}, 200, corr_id)
         qs = Reservation.objects.select_related("point", "shelter").order_by("-created_at")
         if actor.role == "VOLUNTEER":
             qs = qs.filter(volunteer_id=actor.user_id)
+        elif actor.role == "SHELTER_COORDINATOR" and actor.scope_id:
+            qs = qs.filter(shelter_id=actor.scope_id)
+        elif actor.role == "COLLECTION_COORDINATOR" and actor.scope_id:
+            qs = qs.filter(point_id=actor.scope_id)
         return _respond(
             {"reservations": [r.to_dict() for r in qs], "correlationId": corr_id}, 200, corr_id
         )

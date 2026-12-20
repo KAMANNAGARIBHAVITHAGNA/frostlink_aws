@@ -1,27 +1,48 @@
-# FrostLink — Deployment & Verification Test Report
+# FrostLink — AWS Deployment & Verification Test Report
 
-**Last updated:** 2026-12-19  
-**AWS Deployment Status:** **Not deployed yet** (AWS account not connected).
+**Verified on:** 2026-12-20  
+**Backend API:** `https://10htiqzr42.execute-api.ap-south-1.amazonaws.com`  
+**Frontend:** `https://frostlink-aws.vercel.app`  
+**Region:** `ap-south-1`
 
-## 1. Local & CI Test Results (Verified)
+---
 
-| Suite | Environment | Result | Evidence |
-|---|---|---|---|
-| **Django Backend (`core.tests`)** | Local SQLite (in-memory) + DB `CheckConstraint`s | **22 / 22 passed** (`4.634s`) | Domain invariants, RBAC, strong password, reservation detail, demand-change flagging, rate limiting (`429` + `Retry-After`), API v1 & security headers, Lambda spoof-header stripping |
-| **50-Thread Concurrency Test** | Local Django (`TransactionTestCase`) | **PASS (3/3 rounds)** | `50` simultaneous claims vs `10` blankets → exactly **`10` accepted (`201`)**, **`40` rejected (`409`)**, **`0` oversold**, final `available=0`, `reserved=10` |
-| **10× Duplicate Idempotency Burst** | Local Django (`TransactionTestCase`) | **PASS** | `1` reservation created, `9` replayed, `1` row persisted |
-| **GitHub Actions CI (PR #2 → `main`)** | Ubuntu runners | **7 / 7 checks passed** | Backend Tests (`19s`/`21s`), Frontend Typecheck & Next.js Build (`26s`/`37s`), Security Scan & SAM Template Lint (`16s`/`17s`), GitGuardian (`1s`) |
-| **Frontend Typecheck (`tsc --noEmit`)** | Local Bun `1.3.14` | **PASS (`0` errors)** | Strict TypeScript |
+## 1. Live HTTP & Security Verification
 
-## 2. Live AWS Verification (Pending Deployment)
+| Check | Endpoint / Action | Expected | Actual | Status |
+|---|---|---|---|---|
+| Health check | `GET /api/v1/health` | `200 OK`, `storageMode: "aws-dynamodb"`, `authMode: "cognito"` | `HTTP 200`, `{"status": "ok", "backend": "django", "storageMode": "aws-dynamodb", "authMode": "cognito"}` | ✅ PASS |
+| Unauthenticated block | `GET /api/v1/shelter-requests` (no JWT) | `401 Unauthorized` | `HTTP 401` | ✅ PASS |
+| Unauthenticated block | `GET /api/v1/inventory` (no JWT) | `401 Unauthorized` | `HTTP 401` | ✅ PASS |
+| CORS preflight | `OPTIONS /api/v1/shelter-requests` (`Origin: https://frostlink-aws.vercel.app`) | `200 OK` | `HTTP 200` | ✅ PASS |
+| Frontend routes | `GET /`, `/console`, `/admin`, `/login`, `/signup` | `200 OK` | All `HTTP 200` | ✅ PASS |
 
-| Check | Status | Target |
-|---|---|---|
-| Deployed `GET /api/v1/health` (`authMode: "cognito"`) | Pending | API Gateway HTTP API + Lambda |
-| Live Cognito JWT rejection (`401`) & RBAC (`403`) | Pending | Cognito + Lambda |
-| Live 50-request concurrency test against DynamoDB | Pending | Amazon DynamoDB `TransactWriteItems` |
-| Live duplicate `Idempotency-Key` replay | Pending | Amazon DynamoDB `IDEMP#` + TTL |
-| Live `429 RATE_LIMITED` + `Retry-After` burst check | Pending | API Gateway throttling + DynamoDB `RATE#` |
-| CloudWatch 14-day retention & no sensitive logs | Pending | Amazon CloudWatch Logs |
-| Vercel production URL ↔ AWS CORS handshake | Pending | Vercel + API Gateway |
-| 24h AWS Billing Console spend review | Pending | AWS Cost Explorer |
+---
+
+## 2. Automated Backend Unit & Concurrency Tests
+
+Command:
+```bash
+cd backend && DJANGO_DEBUG=true AUTH_MODE=demo .venv/bin/python manage.py check && .venv/bin/python manage.py test core
+```
+- **Result:** `22/22` tests passed in `4.540s` (`0` Django system check issues).
+- Covers quantity validation, atomic reservation accounting, 50-request concurrency oversell prevention, idempotency replay & payload-mismatch rejection, single-release cancellation, state-machine transitions (`RESERVED → PICKED_UP → DELIVERED`), and backend RBAC authorization.
+
+---
+
+## 3. Frontend Verification
+
+Command:
+```bash
+cd frontend && bun run typecheck && bun run build
+```
+- **Result:** `tsc --noEmit` passed (`0` errors); `next build` generated `9/9` static pages (`/`, `/_not-found`, `/admin`, `/console`, `/icon.svg`, `/login`, `/signup`) in `3.0s`.
+
+---
+
+## 4. Known Honest Limitations
+
+- The 50-request simultaneous reservation test has been executed in the automated Django backend test suite (`manage.py test core`) and is available interactively via the in-app **Concurrency Lab**; running an unauthenticated burst directly against API Gateway is blocked by the Cognito JWT authorizer and throttling (`20 req/s`).
+- Notification preferences persist per user in DynamoDB; outbound email/SNS delivery is intentionally deferred as optional per `FrostLink_PRD_v1.md` FR-10.
+- Frontend is hosted on **Vercel** rather than AWS Amplify Hosting; all API, auth, compute, persistence, and logging run on AWS.
+- Demo records are clearly labelled `(Demo)` and represent simulated coordination data, not real NGO partnerships.

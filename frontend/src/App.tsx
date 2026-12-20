@@ -59,7 +59,12 @@ const NAV_ITEMS: Array<{
     roles: ['VOLUNTEER', 'COLLECTION_COORDINATOR', 'SHELTER_COORDINATOR', 'ADMIN'],
   },
   { id: 'explore', label: 'Explore Needs', Icon: Compass, roles: ['VOLUNTEER', 'ADMIN'] },
-  { id: 'pickups', label: 'My Pickups', Icon: BookmarkCheck, roles: ['VOLUNTEER', 'ADMIN'] },
+  {
+    id: 'pickups',
+    label: 'My Pickups',
+    Icon: BookmarkCheck,
+    roles: ['VOLUNTEER', 'COLLECTION_COORDINATOR', 'SHELTER_COORDINATOR', 'ADMIN'],
+  },
   {
     id: 'inventory',
     label: 'Inventory',
@@ -136,7 +141,20 @@ export function App({ initialTab }: { initialTab?: NavTab } = {}) {
       : null);
 
   const visibleNavItems = activeActor
-    ? NAV_ITEMS.filter((item) => item.roles.includes(activeActor.role))
+    ? NAV_ITEMS.filter((item) => item.roles.includes(activeActor.role)).map((item) => {
+        if (item.id === 'pickups') {
+          if (activeActor.role === 'SHELTER_COORDINATOR') {
+            return { ...item, label: 'Incoming Deliveries' };
+          }
+          if (activeActor.role === 'COLLECTION_COORDINATOR') {
+            return { ...item, label: 'Hub Pickups' };
+          }
+          if (activeActor.role === 'ADMIN') {
+            return { ...item, label: 'All Reservations' };
+          }
+        }
+        return item;
+      })
     : NAV_ITEMS.filter((item) => item.id === 'overview');
 
   useEffect(() => {

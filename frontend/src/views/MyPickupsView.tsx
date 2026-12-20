@@ -77,11 +77,31 @@ export function MyPickupsView({ actor, reservations, onRefresh, onToast }: Props
     }
   }
 
+  const heading =
+    actor.role === 'VOLUNTEER'
+      ? 'My pickups'
+      : actor.role === 'SHELTER_COORDINATOR'
+        ? 'Incoming deliveries'
+        : actor.role === 'COLLECTION_COORDINATOR'
+          ? 'Hub pickups'
+          : 'All reservations';
+
+  const visibleReservations = reservations.filter((r) => {
+    if (actor.role === 'VOLUNTEER') return r.volunteerId === actor.userId;
+    if (actor.role === 'SHELTER_COORDINATOR' && actor.scopeId) {
+      return r.shelterId === actor.scopeId;
+    }
+    if (actor.role === 'COLLECTION_COORDINATOR' && actor.scopeId) {
+      return r.pointId === actor.scopeId;
+    }
+    return true;
+  });
+
   return (
     <div className="space-y-5">
       <div>
         <h1 className="text-[28px] font-semibold tracking-[-0.03em] text-[#2F4534]">
-          {actor.role === 'VOLUNTEER' ? 'My pickups' : 'All reservations'}
+          {heading}
         </h1>
         <p className="mt-1 text-sm text-[#5E755F]">
           Lifecycle: <span className="font-mono-code text-xs">RESERVED → PICKED_UP → DELIVERED</span>.
@@ -89,16 +109,22 @@ export function MyPickupsView({ actor, reservations, onRefresh, onToast }: Props
         </p>
       </div>
 
-      {reservations.length === 0 ? (
+      {visibleReservations.length === 0 ? (
         <div className="rounded-[22px] border border-[#D4DFCE] bg-white p-10 text-center">
-          <p className="text-sm font-medium text-[#2F4534]">No reservations yet</p>
+          <p className="text-sm font-medium text-[#2F4534]">
+            {actor.role === 'SHELTER_COORDINATOR'
+              ? 'No incoming deliveries yet'
+              : 'No reservations yet'}
+          </p>
           <p className="mt-1 text-xs text-[#5E755F]">
-            Reserve a pickup from Explore to start tracking a delivery.
+            {actor.role === 'SHELTER_COORDINATOR'
+              ? 'When a volunteer reserves and picks up stock for your shelter, you can acknowledge delivery here.'
+              : 'Reserve a pickup from Explore to start tracking a delivery.'}
           </p>
         </div>
       ) : (
         <div className="space-y-3">
-          {reservations.map((res) => {
+          {visibleReservations.map((res) => {
             const canPickup =
               res.status === 'RESERVED' &&
               (actor.role === 'ADMIN' || res.volunteerId === actor.userId);
@@ -186,7 +212,9 @@ export function MyPickupsView({ actor, reservations, onRefresh, onToast }: Props
                         onClick={() => runAction(res, 'deliver')}
                         className="min-h-[42px] rounded-full bg-[#4C7352] px-4 text-xs font-medium text-white hover:bg-[#3E5F44] disabled:opacity-60"
                       >
-                        Mark delivered
+                        {actor.role === 'SHELTER_COORDINATOR'
+                          ? 'Acknowledge delivery'
+                          : 'Mark delivered'}
                       </button>
                     )}
                     {canIssue && (
