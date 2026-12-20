@@ -5,7 +5,6 @@
 
 - **Live App:** https://frostlink-aws.vercel.app
 - **Console:** https://frostlink-aws.vercel.app/console
-- **Admin Panel:** https://frostlink-aws.vercel.app/admin *(restricted to verified `ADMIN` accounts)*
 - **Live AWS API:** https://10htiqzr42.execute-api.ap-south-1.amazonaws.com
 - **AWS Region:** `ap-south-1` (Asia Pacific — Mumbai)
 - **Demo Video:** *(add public/unlisted YouTube URL under 3:00 here)*
@@ -75,7 +74,7 @@ CI/CD: GitHub Actions ──(OIDC, zero static AWS keys)──► AWS SAM ──
 | Mark / acknowledge `DELIVERED` | No | Incoming (scoped) | Own | Yes |
 | Cancel unpicked reservation (releases stock once) | Hub (scoped) | No | Own | Yes |
 | View Audit Trail (filtered & paginated) | Scoped | Scoped | Own | All |
-| Manage users, role grants & `/admin` | No | No | No | Yes |
+| Manage users & role grants | No | No | No | Yes |
 
 - `ADMIN` cannot be self-registered on public signup. Pre-authorized email grants live in DynamoDB (`GRANT#EMAIL`).
 - All permissions are enforced in Django/Lambda API handlers — hiding UI buttons is never treated as authorization.
@@ -89,7 +88,7 @@ CI/CD: GitHub Actions ──(OIDC, zero static AWS keys)──► AWS SAM ──
 - **Reservations & Deliveries:** Atomic `RESERVED → PICKED_UP → DELIVERED` lifecycle (plus `ISSUE_REPORTED` and `CANCELLED`) with `Incoming Deliveries` for Shelter Coordinators, `Hub Pickups` for Collection Coordinators, `My Pickups` for Volunteers, and `All Reservations` for Admins.
 - **Concurrency Lab:** Interactive burst test demonstrating oversell prevention, conflict responses (`409`), and correlation IDs.
 - **Audit Trail:** Filter by search query, entity, action, and role with 10-per-page pagination.
-- **Profile, Settings & Admin Panel (`/admin`):** Personal info & notification preferences persisted in DynamoDB, password/security controls, and Admin user/role management with Scan-free `INDEX#USERS` queries.
+- **Profile & Settings:** Personal info & notification preferences persisted in DynamoDB, plus password/security controls.
 - **Session & Cost Optimization:** Silent Cognito refresh-token renewal (one-time login), opaque randomized `?sid=` URL/cookie rotation on new login (no tokens in URLs or cookies), and a 10s Lambda TTL read cache invalidated immediately on every mutation.
 
 ---
