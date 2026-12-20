@@ -11,6 +11,7 @@ export type NavTab =
   | 'requests'
   | 'audit'
   | 'concurrency'
+  | 'admin'
   | 'profile'
   | 'settings';
 

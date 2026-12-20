@@ -163,15 +163,80 @@ def get_user_store(table_name: str) -> "DynamoDbUserStore":
 
 
 class DynamoDbUserStore:
-    """Shared cross-container UserProfile store in DynamoDB (PK=USER#<id>, SK=PROFILE)."""
+    """Shared cross-container UserProfile store in DynamoDB (PK=USER#<id>, SK=PROFILE).
+    Uses PK=INDEX#USERS for Scan-free Query listing and PK=GRANT#EMAIL for pre-authorized role grants.
+    """
 
     def __init__(self, table_name: str):
         self.table_name = table_name
         self.table = boto3.resource("dynamodb").Table(table_name)
 
+    def _sync_index(self, item: dict[str, Any]) -> None:
+        self.table.put_item(
+            Item={
+                "PK": "INDEX#USERS",
+                "SK": f"USER#{item['userId']}",
+                "userId": item["userId"],
+                "email": item.get("email", ""),
+                "emailVerified": bool(item.get("emailVerified", False)),
+                "fullName": item.get("fullName", ""),
+                "displayName": item.get("displayName", ""),
+                "phone": item.get("phone", ""),
+                "role": item.get("role", "VOLUNTEER"),
+                "organisation": item.get("organisation", "FrostLink Relief Network"),
+                "scopeId": item.get("scopeId", ""),
+                "accountStatus": item.get("accountStatus", "ACTIVE"),
+                "authProvider": item.get("authProvider", "cognito"),
+                "notificationPrefs": item.get("notificationPrefs", {}),
+                "createdAt": item.get("createdAt", ""),
+                "updatedAt": item.get("updatedAt", ""),
+            }
+        )
+
     def get_profile(self, user_id: str) -> dict[str, Any] | None:
         resp = self.table.get_item(
             Key={"PK": f"USER#{user_id}", "SK": "PROFILE"},
+            ConsistentRead=True,
+        )
+        return resp.get("Item")
+
+    def list_profiles(self) -> list[dict[str, Any]]:
+        from boto3.dynamodb.conditions import Key
+
+        resp = self.table.query(
+            KeyConditionExpression=Key("PK").eq("INDEX#USERS"),
+            ConsistentRead=True,
+        )
+        return resp.get("Items", [])
+
+    def put_email_grant(
+        self,
+        *,
+        email: str,
+        role: str,
+        scope_id: str,
+        granted_by: str,
+        now_iso: str,
+    ) -> dict[str, Any]:
+        clean = email.strip().lower()
+        item = {
+            "PK": "GRANT#EMAIL",
+            "SK": clean,
+            "email": clean,
+            "role": role,
+            "scopeId": scope_id,
+            "grantedBy": granted_by,
+            "updatedAt": now_iso,
+        }
+        self.table.put_item(Item=item)
+        return item
+
+    def get_email_grant(self, email: str) -> dict[str, Any] | None:
+        clean = email.strip().lower()
+        if not clean:
+            return None
+        resp = self.table.get_item(
+            Key={"PK": "GRANT#EMAIL", "SK": clean},
             ConsistentRead=True,
         )
         return resp.get("Item")
@@ -187,6 +252,7 @@ class DynamoDbUserStore:
                 Item=payload,
                 ConditionExpression="attribute_not_exists(PK)",
             )
+            self._sync_index(payload)
             return payload
         except ClientError as exc:
             if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
@@ -221,7 +287,9 @@ class DynamoDbUserStore:
                 },
                 ReturnValues="ALL_NEW",
             )
-            return resp["Attributes"]
+            attrs = resp["Attributes"]
+            self._sync_index(attrs)
+            return attrs
         except ClientError as exc:
             if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
                 raise RuntimeError("ALREADY_ONBOARDED") from exc
@@ -250,4 +318,6 @@ class DynamoDbUserStore:
             ExpressionAttributeValues=values,
             ReturnValues="ALL_NEW",
         )
-        return resp["Attributes"]
+        attrs = resp["Attributes"]
+        self._sync_index(attrs)
+        return attrs

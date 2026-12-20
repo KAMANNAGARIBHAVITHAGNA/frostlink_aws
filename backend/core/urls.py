@@ -14,6 +14,7 @@ urlpatterns = [
     path("me/profile", views.me_profile),
     path("me/notifications", views.me_notifications),
     path("admin/users", views.admin_users),
+    path("admin/users/grant-role", views.admin_grant_role),
     path("admin/users/<str:user_id>", views.admin_user_detail),
     path("overview", views.overview),
     path("points", views.points),

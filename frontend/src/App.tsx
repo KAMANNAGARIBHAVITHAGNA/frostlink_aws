@@ -14,6 +14,7 @@ import {
   Package,
   RefreshCw,
   Settings,
+  ShieldCheck,
   Snowflake,
   UserCircle,
   Warehouse,
@@ -34,6 +35,7 @@ import type {
   ShelterRequest,
   UserProfile,
 } from './types';
+import { AdminView } from './views/AdminView';
 import { AuditTrailView } from './views/AuditTrailView';
 import { ConcurrencyLabView } from './views/ConcurrencyLabView';
 import { InventoryView } from './views/InventoryView';
@@ -77,6 +79,7 @@ const NAV_ITEMS: Array<{
     roles: ['VOLUNTEER', 'COLLECTION_COORDINATOR', 'SHELTER_COORDINATOR', 'ADMIN'],
   },
   { id: 'concurrency', label: 'Concurrency Lab', Icon: FlaskConical, roles: ['VOLUNTEER', 'ADMIN'] },
+  { id: 'admin', label: 'Admin', Icon: ShieldCheck, roles: ['ADMIN'] },
   {
     id: 'profile',
     label: 'Profile',
@@ -534,6 +537,9 @@ export function App() {
                 {tab === 'audit' && <AuditTrailView events={events} />}
                 {tab === 'concurrency' && (
                   <ConcurrencyLabView onRefresh={handleRefresh} onToast={showToast} />
+                )}
+                {tab === 'admin' && profile && (
+                  <AdminView profile={profile} actorKey={actorKey} onToast={showToast} />
                 )}
                 {tab === 'profile' && profile && (
                   <ProfileView

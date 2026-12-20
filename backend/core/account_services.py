@@ -504,10 +504,32 @@ def update_own_notifications(actor: Actor, payload: dict, correlation_id: str) -
 
 def admin_list_users(actor: Actor, search: str = "", role_filter: str = "") -> list[dict]:
     require_role(actor, ("ADMIN",), "view registered users")
-    qs = UserProfile.objects.all().order_by("role", "full_name")
-    if role_filter and role_filter != "ALL":
-        qs = qs.filter(role=role_filter.upper())
     q = search.strip().lower()
+    rf = (role_filter or "ALL").upper()
+
+    if not actor.is_demo and settings.FROSTLINK_DYNAMODB_TABLE:
+        from .dynamodb_adapter import get_user_store
+
+        items = get_user_store(settings.FROSTLINK_DYNAMODB_TABLE).list_profiles()
+        results = []
+        for raw in items:
+            u = _ddb_to_safe_dict(raw)
+            if rf != "ALL" and u["role"] != rf:
+                continue
+            if (
+                q
+                and q not in u["fullName"].lower()
+                and q not in u["email"].lower()
+                and q not in u["userId"].lower()
+            ):
+                continue
+            results.append(u)
+        results.sort(key=lambda x: (x["role"], x["fullName"].lower()))
+        return results
+
+    qs = UserProfile.objects.all().order_by("role", "full_name")
+    if rf != "ALL":
+        qs = qs.filter(role=rf)
     results = []
     for u in qs:
         if q and q not in u.full_name.lower() and q not in u.email.lower() and q not in u.user_id.lower():
@@ -516,8 +538,148 @@ def admin_list_users(actor: Actor, search: str = "", role_filter: str = "") -> l
     return results
 
 
+def admin_grant_role_by_email(actor: Actor, payload: dict, correlation_id: str) -> dict:
+    """Admin-only: pre-authorize or immediately promote an email address to any role (including ADMIN)."""
+    require_role(actor, ("ADMIN",), "assign roles by email")
+    email = str(payload.get("email") or "").strip().lower()
+    if not email or "@" not in email or len(email) > 180:
+        raise AppError(400, "INVALID_EMAIL", "A valid email address is required.")
+    new_role = str(payload.get("role") or "").strip().upper()
+    if new_role not in ALL_ROLES:
+        raise AppError(400, "INVALID_ROLE", f"Invalid role: {new_role}")
+    scope_id = str(payload.get("scopeId") or "").strip()[:64]
+    if new_role in ("VOLUNTEER", "ADMIN"):
+        scope_id = ""
+    if actor.email and email == actor.email.lower() and new_role != actor.role:
+        raise AppError(403, "CANNOT_CHANGE_OWN_ROLE", "Administrators cannot change their own role.")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    if not actor.is_demo and settings.FROSTLINK_DYNAMODB_TABLE:
+        from .dynamodb_adapter import get_user_store
+
+        store = get_user_store(settings.FROSTLINK_DYNAMODB_TABLE)
+        store.put_email_grant(
+            email=email,
+            role=new_role,
+            scope_id=scope_id,
+            granted_by=actor.email or actor.user_id,
+            now_iso=now_iso,
+        )
+        # If the user already exists in INDEX#USERS, promote them immediately too
+        matched_user = None
+        for item in store.list_profiles():
+            if str(item.get("email") or "").strip().lower() == email:
+                updated = store.update_fields(
+                    user_id=str(item["userId"]),
+                    fields={
+                        "role": new_role,
+                        "scopeId": scope_id,
+                        "notificationPrefs": default_notifications_for_role(new_role),
+                    },
+                    now_iso=now_iso,
+                )
+                matched_user = _ddb_to_safe_dict(updated)
+                break
+        AuditEvent.objects.create(
+            event_id=f"evt-{uuid.uuid4().hex[:10]}",
+            target_entity_type="USER",
+            target_entity_id=matched_user["userId"] if matched_user else email,
+            action="ADMIN_ROLE_GRANTED",
+            actor_id=actor.user_id,
+            actor_name=actor.display_name,
+            actor_role=actor.role,
+            new_state=f"{new_role}/{scope_id}",
+            correlation_id=correlation_id,
+            reason=f"Role {new_role} granted to {email}",
+        )
+        return {
+            "email": email,
+            "role": new_role,
+            "scopeId": scope_id,
+            "appliedImmediately": bool(matched_user),
+            "user": matched_user,
+        }
+
+    existing = UserProfile.objects.filter(email=email).first()
+    if existing:
+        existing.role = new_role
+        existing.scope_id = scope_id
+        existing.notification_prefs = default_notifications_for_role(new_role)
+        existing.save()
+        return {
+            "email": email,
+            "role": new_role,
+            "scopeId": scope_id,
+            "appliedImmediately": True,
+            "user": existing.to_safe_dict(),
+        }
+    return {
+        "email": email,
+        "role": new_role,
+        "scopeId": scope_id,
+        "appliedImmediately": False,
+        "user": None,
+    }
+
+
 def admin_update_user(actor: Actor, target_user_id: str, payload: dict, correlation_id: str) -> dict:
     require_role(actor, ("ADMIN",), "manage user roles and scopes")
+    if not actor.is_demo and settings.FROSTLINK_DYNAMODB_TABLE:
+        from .dynamodb_adapter import get_user_store
+
+        store = get_user_store(settings.FROSTLINK_DYNAMODB_TABLE)
+        raw = store.get_profile(target_user_id)
+        if not raw:
+            raise AppError(404, "USER_NOT_FOUND", f"User {target_user_id} not found.")
+        current_role = str(raw.get("role", "VOLUNTEER")).upper()
+        if target_user_id == actor.user_id and "role" in payload and str(payload["role"]).upper() != current_role:
+            raise AppError(403, "CANNOT_CHANGE_OWN_ROLE", "Administrators cannot change their own role.")
+        fields: dict = {}
+        if "role" in payload:
+            new_role = str(payload["role"]).upper()
+            if new_role not in ALL_ROLES:
+                raise AppError(400, "INVALID_ROLE", f"Invalid role: {new_role}")
+            fields["role"] = new_role
+            fields["notificationPrefs"] = default_notifications_for_role(new_role)
+            if raw.get("email"):
+                store.put_email_grant(
+                    email=str(raw["email"]),
+                    role=new_role,
+                    scope_id=str(payload.get("scopeId", raw.get("scopeId", ""))),
+                    granted_by=actor.email or actor.user_id,
+                    now_iso=datetime.now(timezone.utc).isoformat(),
+                )
+        if "scopeId" in payload:
+            fields["scopeId"] = str(payload["scopeId"] or "").strip()[:64]
+        if "organisation" in payload:
+            org = str(payload["organisation"] or "").strip()[:120]
+            if org:
+                fields["organisation"] = org
+        if "accountStatus" in payload:
+            status = str(payload["accountStatus"]).upper()
+            if status not in VALID_STATUSES:
+                raise AppError(400, "INVALID_STATUS", f"Invalid status: {status}")
+            if target_user_id == actor.user_id and status == "DEACTIVATED":
+                raise AppError(403, "CANNOT_DEACTIVATE_SELF", "You cannot deactivate your own active account.")
+            fields["accountStatus"] = status
+        updated = store.update_fields(
+            user_id=target_user_id,
+            fields=fields,
+            now_iso=datetime.now(timezone.utc).isoformat(),
+        )
+        AuditEvent.objects.create(
+            event_id=f"evt-{uuid.uuid4().hex[:10]}",
+            target_entity_type="USER",
+            target_entity_id=target_user_id,
+            action="ADMIN_USER_UPDATED",
+            actor_id=actor.user_id,
+            actor_name=actor.display_name,
+            actor_role=actor.role,
+            new_state=f"{updated.get('role')}/{updated.get('accountStatus')}/{updated.get('scopeId')}",
+            correlation_id=correlation_id,
+            reason=f"Updated by admin {actor.display_name}",
+        )
+        return _ddb_to_safe_dict(updated)
     user = UserProfile.objects.filter(user_id=target_user_id).first()
     if not user:
         raise AppError(404, "USER_NOT_FOUND", f"User {target_user_id} not found.")

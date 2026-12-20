@@ -197,6 +197,19 @@ def admin_users(request: HttpRequest) -> JsonResponse:
         return _handle_error(exc, corr_id)
 
 
+def admin_grant_role(request: HttpRequest) -> JsonResponse:
+    corr_id = _correlation_id(request)
+    try:
+        actor = resolve_actor(_headers_lower(request))
+        check_rate_limit(actor.user_id, "admin")
+        if request.method != "POST":
+            raise AppError(405, "METHOD_NOT_ALLOWED", "POST required.")
+        result = account_services.admin_grant_role_by_email(actor, _json_body(request), corr_id)
+        return _respond({**result, "correlationId": corr_id}, 200, corr_id)
+    except Exception as exc:
+        return _handle_error(exc, corr_id)
+
+
 def admin_user_detail(request: HttpRequest, user_id: str) -> JsonResponse:
     corr_id = _correlation_id(request)
     try:

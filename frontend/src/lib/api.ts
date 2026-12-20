@@ -156,6 +156,22 @@ export const api = {
       { actorKey },
     ),
 
+  adminGrantRole: (
+    payload: { email: string; role: string; scopeId?: string },
+    actorKey?: string,
+  ) =>
+    request<{
+      email: string;
+      role: string;
+      scopeId: string;
+      appliedImmediately: boolean;
+      user: UserProfile | null;
+    }>('/api/admin/users/grant-role', {
+      method: 'POST',
+      actorKey,
+      body: payload,
+    }),
+
   adminUpdateUser: (
     userId: string,
     payload: { role?: string; scopeId?: string; organisation?: string; accountStatus?: string },
