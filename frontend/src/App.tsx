@@ -94,9 +94,9 @@ const NAV_ITEMS: Array<{
   },
 ];
 
-export function App() {
+export function App({ initialTab }: { initialTab?: NavTab } = {}) {
   const searchParams = useSearchParams();
-  const initialParam = searchParams.get('tab') as NavTab | null;
+  const initialParam = (searchParams.get('tab') as NavTab | null) ?? initialTab ?? null;
   const validTab = initialParam && NAV_ITEMS.some((i) => i.id === initialParam) ? initialParam : 'overview';
   const [tab, setTab] = useState<NavTab>(validTab);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
