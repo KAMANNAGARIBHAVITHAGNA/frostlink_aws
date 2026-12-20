@@ -100,11 +100,11 @@ export function VolunteerExploreView({
       </div>
 
       {!canReserve && (
-        <div className="flex items-start gap-2.5 rounded-[10px] border border-[#C5DCE3] bg-[#E8F1F4] p-3.5 text-sm text-[#1F4E5F]">
+        <div className="flex items-start gap-2.5 rounded-[18px] border border-[#C9D6C3] bg-[#E8EFE4] p-4 text-sm text-[#2F4534]">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
-            Switch to <strong>Volunteer</strong> (e.g. Asha or Kabir) or <strong>Admin</strong> to
-            reserve a pickup.
+            Only <strong>Volunteers</strong> and <strong>Admins</strong> can create pickup
+            reservations.
           </span>
         </div>
       )}

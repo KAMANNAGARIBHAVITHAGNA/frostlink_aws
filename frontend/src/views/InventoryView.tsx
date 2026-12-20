@@ -117,8 +117,8 @@ export function InventoryView({ actor, points, inventory, onRefresh, onToast }: 
         <div className="flex items-start gap-2.5 rounded-[18px] border border-[#C9D6C3] bg-[#E8EFE4] p-4 text-sm text-[#2F4534]">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
-            Viewing in read-only mode as <strong>{actor.displayName}</strong>. Switch to{' '}
-            <strong>Collection Coordinator</strong> or <strong>Admin</strong> to record stock movements.
+            Viewing in read-only mode as <strong>{actor.displayName}</strong>. Only{' '}
+            <strong>Collection Coordinators</strong> and <strong>Admins</strong> can record stock movements.
           </span>
         </div>
       )}

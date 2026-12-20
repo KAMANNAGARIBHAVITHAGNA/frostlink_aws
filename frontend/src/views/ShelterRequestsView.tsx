@@ -112,7 +112,7 @@ export function ShelterRequestsView({ actor, shelters, requests, onRefresh, onTo
         <div className="flex items-start gap-2.5 rounded-[18px] border border-[#C9D6C3] bg-[#E8EFE4] p-4 text-sm text-[#2F4534]">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
-            Switch to <strong>Shelter Coordinator</strong> or <strong>Admin</strong> to publish or close
+            Only <strong>Shelter Coordinators</strong> and <strong>Admins</strong> can publish or close
             shelter needs.
           </span>
         </div>

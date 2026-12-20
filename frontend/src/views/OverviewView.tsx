@@ -202,9 +202,14 @@ export function OverviewView({ actor, summary, inventory, requests, events, onNa
         </button>
       </div>
 
-      {/* Main two-column operational snapshot */}
+      {/* Main operational snapshot tailored strictly to the active role */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <section className="overflow-hidden rounded-[22px] border border-[#D4DFCE] bg-white lg:col-span-7">
+        {!isShelterCoord && (
+        <section
+          className={`overflow-hidden rounded-[22px] border border-[#D4DFCE] bg-white ${
+            isCollectionCoord ? 'lg:col-span-12' : 'lg:col-span-7'
+          }`}
+        >
           <div className="flex items-center justify-between border-b border-[#E4ECE0] px-5 py-4">
             <h2 className="text-[16px] font-semibold text-[#2F4534]">
               {isCollectionCoord && actor.scopeId ? 'Your hub inventory' : 'Collection inventory'}
@@ -272,8 +277,14 @@ export function OverviewView({ actor, summary, inventory, requests, events, onNa
             ))}
           </div>
         </section>
+        )}
 
-        <section className="overflow-hidden rounded-[22px] border border-[#D4DFCE] bg-white lg:col-span-5">
+        {!isCollectionCoord && (
+        <section
+          className={`overflow-hidden rounded-[22px] border border-[#D4DFCE] bg-white ${
+            isShelterCoord ? 'lg:col-span-12' : 'lg:col-span-5'
+          }`}
+        >
           <div className="flex items-center justify-between border-b border-[#E4ECE0] px-5 py-4">
             <h2 className="text-[16px] font-semibold text-[#2F4534]">
               {isShelterCoord && actor.scopeId ? 'Your shelter needs' : 'Open shelter needs'}
@@ -323,6 +334,7 @@ export function OverviewView({ actor, summary, inventory, requests, events, onNa
             )}
           </div>
         </section>
+        )}
       </div>
 
       {/* Recent audit events */}
