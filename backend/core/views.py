@@ -7,6 +7,7 @@ from django.http import HttpRequest, JsonResponse
 
 from . import account_services, services
 from .auth import DEMO_ACTORS, AppError, require_role, resolve_actor
+from .dynamodb_ops import get_ops_store
 from .models import AuditEvent, CollectionPoint, InventoryItem, Reservation, Shelter, ShelterRequest
 from .rate_limit import check_rate_limit
 from .seed import seed_demo_data
@@ -65,6 +66,10 @@ def _headers_lower(request: HttpRequest) -> dict[str, str]:
 
 def _storage_mode() -> str:
     return "aws-dynamodb" if settings.FROSTLINK_DYNAMODB_TABLE else "django-sqlite-transactional"
+
+
+def _ddb_store():
+    return get_ops_store(settings.FROSTLINK_DYNAMODB_TABLE) if settings.FROSTLINK_DYNAMODB_TABLE else None
 
 
 def health(request: HttpRequest) -> JsonResponse:
@@ -240,6 +245,9 @@ def points(request: HttpRequest) -> JsonResponse:
         actor = resolve_actor(_headers_lower(request))
         if request.method == "GET":
             check_rate_limit(actor.user_id, "read")
+            ddb = _ddb_store()
+            if ddb:
+                return _respond({"points": ddb.list_points(), "correlationId": corr_id}, 200, corr_id)
             items = [p.to_dict() for p in CollectionPoint.objects.all().order_by("name")]
             return _respond({"points": items, "correlationId": corr_id}, 200, corr_id)
         if request.method == "POST":
@@ -256,6 +264,11 @@ def inventory_list(request: HttpRequest) -> JsonResponse:
     try:
         actor = resolve_actor(_headers_lower(request))
         check_rate_limit(actor.user_id, "read")
+        ddb = _ddb_store()
+        if ddb:
+            return _respond(
+                {"inventory": ddb.list_inventory(), "correlationId": corr_id}, 200, corr_id
+            )
         qs = InventoryItem.objects.select_related("point").order_by("point__name", "item_type")
         return _respond(
             {"inventory": [i.to_dict() for i in qs], "correlationId": corr_id}, 200, corr_id
@@ -269,6 +282,15 @@ def point_inventory(request: HttpRequest, point_id: str) -> JsonResponse:
     try:
         actor = resolve_actor(_headers_lower(request))
         check_rate_limit(actor.user_id, "read")
+        ddb = _ddb_store()
+        if ddb:
+            if not ddb.get_point(point_id):
+                raise AppError(404, "POINT_NOT_FOUND", f"Collection point {point_id} not found.")
+            return _respond(
+                {"inventory": ddb.list_inventory(point_id=point_id), "correlationId": corr_id},
+                200,
+                corr_id,
+            )
         if not CollectionPoint.objects.filter(point_id=point_id).exists():
             raise AppError(404, "POINT_NOT_FOUND", f"Collection point {point_id} not found.")
         qs = InventoryItem.objects.select_related("point").filter(point_id=point_id)
@@ -296,6 +318,9 @@ def shelters(request: HttpRequest) -> JsonResponse:
     try:
         actor = resolve_actor(_headers_lower(request))
         check_rate_limit(actor.user_id, "read")
+        ddb = _ddb_store()
+        if ddb:
+            return _respond({"shelters": ddb.list_shelters(), "correlationId": corr_id}, 200, corr_id)
         items = [s.to_dict() for s in Shelter.objects.all().order_by("name")]
         return _respond({"shelters": items, "correlationId": corr_id}, 200, corr_id)
     except Exception as exc:
@@ -308,8 +333,15 @@ def shelter_requests(request: HttpRequest) -> JsonResponse:
         actor = resolve_actor(_headers_lower(request))
         if request.method == "GET":
             check_rate_limit(actor.user_id, "read")
-            qs = ShelterRequest.objects.select_related("shelter").all()
             status_filter = request.GET.get("status", "").upper()
+            ddb = _ddb_store()
+            if ddb:
+                return _respond(
+                    {"requests": ddb.list_requests(status_filter), "correlationId": corr_id},
+                    200,
+                    corr_id,
+                )
+            qs = ShelterRequest.objects.select_related("shelter").all()
             if status_filter and status_filter != "ALL":
                 qs = qs.filter(status=status_filter)
             rank = {"CRITICAL": 0, "HIGH": 1, "NORMAL": 2}
@@ -362,6 +394,12 @@ def my_reservations(request: HttpRequest) -> JsonResponse:
     try:
         actor = resolve_actor(_headers_lower(request))
         check_rate_limit(actor.user_id, "read")
+        ddb = _ddb_store()
+        if ddb:
+            items = ddb.list_reservations()
+            if actor.role == "VOLUNTEER":
+                items = [r for r in items if r["volunteerId"] == actor.user_id]
+            return _respond({"reservations": items, "correlationId": corr_id}, 200, corr_id)
         qs = Reservation.objects.select_related("point", "shelter").order_by("-created_at")
         if actor.role == "VOLUNTEER":
             qs = qs.filter(volunteer_id=actor.user_id)
@@ -429,8 +467,13 @@ def audit_events(request: HttpRequest) -> JsonResponse:
     try:
         actor = resolve_actor(_headers_lower(request))
         check_rate_limit(actor.user_id, "read")
-        qs = AuditEvent.objects.all().order_by("-timestamp")
         entity_id = request.GET.get("entityId")
+        ddb = _ddb_store()
+        if ddb:
+            actor_filter = actor.user_id if actor.role == "VOLUNTEER" else None
+            events = ddb.list_audit(entity_id=entity_id, actor_id=actor_filter)
+            return _respond({"events": events, "correlationId": corr_id}, 200, corr_id)
+        qs = AuditEvent.objects.all().order_by("-timestamp")
         if entity_id:
             qs = qs.filter(target_entity_id=entity_id)
         if actor.role == "VOLUNTEER":

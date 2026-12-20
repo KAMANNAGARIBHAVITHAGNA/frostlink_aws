@@ -5,10 +5,13 @@ import threading
 import uuid
 from datetime import datetime, timezone
 
+from botocore.exceptions import ClientError
+from django.conf import settings
 from django.db import transaction
 from django.db.models import F
 
 from .auth import Actor, AppError, require_role
+from .dynamodb_ops import get_ops_store
 from .models import (
     AuditEvent,
     CollectionPoint,
@@ -71,7 +74,30 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _ddb_store():
+    table = getattr(settings, "FROSTLINK_DYNAMODB_TABLE", "")
+    return get_ops_store(table) if table else None
+
+
 def get_overview_summary(storage_mode: str) -> dict:
+    ddb = _ddb_store()
+    if ddb:
+        inventory = ddb.list_inventory()
+        open_reqs = ddb.list_requests("OPEN")
+        reservations = ddb.list_reservations()
+        return {
+            "totalAvailable": sum(i["available"] for i in inventory),
+            "totalReserved": sum(i["reserved"] for i in inventory),
+            "totalDamaged": sum(i["damaged"] for i in inventory),
+            "openRequestCount": len(open_reqs),
+            "totalUnallocatedDemand": sum(r["remainingUnallocated"] for r in open_reqs),
+            "activePickups": sum(
+                1 for r in reservations if r["status"] in {"RESERVED", "PICKED_UP", "ISSUE_REPORTED"}
+            ),
+            "deliveredCount": sum(1 for r in reservations if r["status"] == "DELIVERED"),
+            "storageMode": storage_mode,
+            "isDemoData": True,
+        }
     inventory = list(InventoryItem.objects.all())
     open_reqs = list(ShelterRequest.objects.filter(status="OPEN"))
     reservations = list(Reservation.objects.all())
@@ -96,6 +122,19 @@ def create_collection_point(actor: Actor, payload: dict, correlation_id: str) ->
     address = _require_str(payload.get("address"), "address", 200)
     contact_label = str(payload.get("contactLabel") or "Coordinator Desk").strip()[:80]
     point_id = f"pt-{uuid.uuid4().hex[:8]}"
+
+    ddb = _ddb_store()
+    if ddb:
+        return ddb.create_point(
+            point_id=point_id,
+            name=name,
+            address=address,
+            contact_label=contact_label,
+            actor_id=actor.user_id,
+            actor_name=actor.display_name,
+            actor_role=actor.role,
+            correlation_id=correlation_id,
+        )
 
     with _TX_LOCK, transaction.atomic():
         pt = CollectionPoint.objects.create(
@@ -136,6 +175,88 @@ def record_stock_movement(
     qty = _require_pos_int(payload.get("quantity"), "quantity")
     reason = str(payload.get("reason") or f"{movement} recorded").strip()[:240]
     cond_note = str(payload.get("conditionNote") or "").strip()[:200]
+
+    ddb = _ddb_store()
+    if ddb:
+        pt = ddb.get_point(point_id)
+        if not pt:
+            raise AppError(404, "POINT_NOT_FOUND", f"Collection point {point_id} not found.")
+        inv = ddb.get_inventory(point_id, item_type)
+        now_iso = _now().isoformat()
+        if inv is None:
+            if movement != "DONATION_ADDED":
+                raise AppError(400, "INVALID_MOVEMENT", "Cannot adjust stock that does not exist.")
+            updated = ddb.put_inventory_new(
+                point_id=point_id,
+                point_name=pt["name"],
+                item_type=item_type,
+                qty=qty,
+                condition_note=cond_note,
+                now=now_iso,
+            )
+            prev_ver, new_ver, delta = 0, 1, qty
+        else:
+            prev_ver = inv["version"]
+            if movement == "QUARANTINE":
+                if inv["available"] < qty:
+                    raise AppError(
+                        409,
+                        "INSUFFICIENT_AVAILABLE_STOCK",
+                        f"Cannot quarantine {qty}; only {inv['available']} usable unreserved units available.",
+                        refresh_required=True,
+                    )
+                t_d, a_d, d_d, req_av, delta = -qty, -qty, qty, qty, -qty
+            elif movement == "ADJUSTMENT":
+                direction = -1 if payload.get("direction") == "REMOVE" else 1
+                delta = direction * qty
+                if direction < 0 and inv["available"] < qty:
+                    raise AppError(
+                        409,
+                        "INSUFFICIENT_AVAILABLE_STOCK",
+                        f"Cannot remove {qty}; only {inv['available']} available.",
+                        refresh_required=True,
+                    )
+                t_d, a_d, d_d = delta, delta, 0
+                req_av = qty if direction < 0 else None
+            else:
+                t_d, a_d, d_d, req_av, delta = qty, qty, 0, None, qty
+            try:
+                updated = ddb.update_inventory_movement(
+                    point_id=point_id,
+                    item_type=item_type,
+                    expected_version=prev_ver,
+                    total_delta=t_d,
+                    available_delta=a_d,
+                    damaged_delta=d_d,
+                    require_available=req_av,
+                    now=now_iso,
+                )
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                    raise AppError(
+                        409,
+                        "STOCK_CONFLICT",
+                        "Inventory changed concurrently. Refresh and retry.",
+                        refresh_required=True,
+                    ) from exc
+                raise
+            new_ver = updated["version"]
+        ddb.put_audit(
+            event_id=f"evt-{uuid.uuid4().hex[:10]}",
+            target_entity_type="INVENTORY",
+            target_entity_id=f"{point_id}#{item_type}",
+            action=movement,
+            actor_id=actor.user_id,
+            actor_name=actor.display_name,
+            actor_role=actor.role,
+            previous_version=prev_ver,
+            new_version=new_ver,
+            quantity_delta=delta,
+            correlation_id=correlation_id,
+            reason=reason,
+            timestamp=now_iso,
+        )
+        return updated
 
     with _TX_LOCK, transaction.atomic():
         try:
@@ -249,6 +370,26 @@ def create_shelter_request(actor: Actor, payload: dict, correlation_id: str) -> 
     due_date = _require_str(payload.get("dueDate"), "dueDate", 32)
     notes = str(payload.get("notes") or "").strip()[:300]
 
+    ddb = _ddb_store()
+    if ddb:
+        shelter = ddb.get_shelter(shelter_id)
+        if not shelter:
+            raise AppError(404, "SHELTER_NOT_FOUND", f"Shelter {shelter_id} not found.")
+        return ddb.create_request(
+            request_id=f"req-{uuid.uuid4().hex[:8]}",
+            shelter_id=shelter_id,
+            shelter_name=shelter["name"],
+            item_type=item_type,
+            requested=requested,
+            priority=priority,
+            due_date=due_date,
+            notes=notes,
+            actor_id=actor.user_id,
+            actor_name=actor.display_name,
+            actor_role=actor.role,
+            correlation_id=correlation_id,
+        )
+
     with _TX_LOCK, transaction.atomic():
         try:
             shelter = Shelter.objects.get(shelter_id=shelter_id)
@@ -292,6 +433,94 @@ def update_shelter_request(
 ) -> dict:
     require_role(actor, ("SHELTER_COORDINATOR", "ADMIN"), "update shelter requests")
     expected_version = _require_nonneg_int(payload.get("expectedVersion"), "expectedVersion")
+
+    ddb = _ddb_store()
+    if ddb:
+        req = ddb.get_request(request_id)
+        if not req:
+            raise AppError(404, "REQUEST_NOT_FOUND", f"Request {request_id} not found.")
+        if req["version"] != expected_version:
+            raise AppError(
+                409,
+                "REQUEST_VERSION_CONFLICT",
+                "This shelter request was updated concurrently. Refresh before saving.",
+                refresh_required=True,
+            )
+        next_requested = (
+            _require_pos_int(payload.get("requested"), "requested")
+            if "requested" in payload
+            else req["requested"]
+        )
+        committed = req["fulfilled"] + req["reservedIncoming"]
+        if next_requested < committed:
+            raise AppError(
+                409,
+                "DEMAND_BELOW_COMMITTED",
+                f"Cannot reduce below {committed} already reserved or fulfilled units.",
+                refresh_required=True,
+            )
+        next_priority = str(payload.get("priority") or req["priority"])
+        if next_priority not in VALID_PRIORITIES:
+            raise AppError(400, "INVALID_PRIORITY", f"Invalid priority: {next_priority}")
+        next_status = str(payload.get("status") or req["status"])
+        if next_status not in VALID_REQUEST_STATUSES:
+            raise AppError(400, "INVALID_STATUS", f"Invalid status: {next_status}")
+        next_notes = str(payload.get("notes") if "notes" in payload else req["notes"]).strip()[:300]
+        prev_state = f"{req['status']} ({req['requested']})"
+        qty_delta = next_requested - req["requested"]
+        now_iso = _now().isoformat()
+        try:
+            updated = ddb.update_request_conditional(
+                request_id=request_id,
+                expected_version=expected_version,
+                requested=next_requested,
+                remaining_unallocated=next_requested - committed,
+                priority=next_priority,
+                status=next_status,
+                notes=next_notes,
+                now=now_iso,
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                raise AppError(
+                    409,
+                    "REQUEST_VERSION_CONFLICT",
+                    "Shelter request changed concurrently.",
+                    refresh_required=True,
+                ) from exc
+            raise
+        active_res = [
+            r["reservationId"]
+            for r in ddb.list_reservations()
+            if r["requestId"] == request_id
+            and r["status"] in {"RESERVED", "PICKED_UP", "ISSUE_REPORTED"}
+        ]
+        review_required = bool(active_res) and (next_status == "CLOSED" or qty_delta < 0)
+        reason_text = str(payload.get("reason") or "Shelter request updated")[:200]
+        if review_required:
+            reason_text = (
+                f"{reason_text} [flagged {len(active_res)} active reservation(s) for review]"
+            )[:300]
+        ddb.put_audit(
+            event_id=f"evt-{uuid.uuid4().hex[:10]}",
+            target_entity_type="SHELTER_REQUEST",
+            target_entity_id=request_id,
+            action="REQUEST_UPDATED",
+            actor_id=actor.user_id,
+            actor_name=actor.display_name,
+            actor_role=actor.role,
+            previous_state=prev_state,
+            new_state=f"{next_status} ({next_requested})",
+            previous_version=expected_version,
+            new_version=updated["version"],
+            quantity_delta=qty_delta,
+            correlation_id=correlation_id,
+            reason=reason_text,
+            timestamp=now_iso,
+        )
+        updated["reassignmentReviewRequired"] = review_required
+        updated["affectedReservationIds"] = active_res if review_required else []
+        return updated
 
     with _TX_LOCK, transaction.atomic():
         req = ShelterRequest.objects.select_related("shelter").filter(request_id=request_id).first()
@@ -384,6 +613,28 @@ def update_shelter_request(
 
 def get_reservation_detail(actor: Actor, reservation_id: str) -> dict:
     """Return a single reservation with its audit trail, enforcing RBAC ownership."""
+    ddb = _ddb_store()
+    if ddb:
+        res = ddb.get_reservation(reservation_id)
+        if not res:
+            raise AppError(404, "RESERVATION_NOT_FOUND", f"Reservation {reservation_id} not found.")
+        if actor.role == "VOLUNTEER" and res["volunteerId"] != actor.user_id:
+            raise AppError(403, "FORBIDDEN", "You can only view your own reservations.")
+        if (
+            actor.role == "COLLECTION_COORDINATOR"
+            and actor.scope_id
+            and res["pointId"] != actor.scope_id
+        ):
+            raise AppError(403, "FORBIDDEN", "Reservation belongs to a different collection point.")
+        if (
+            actor.role == "SHELTER_COORDINATOR"
+            and actor.scope_id
+            and res["shelterId"] != actor.scope_id
+        ):
+            raise AppError(403, "FORBIDDEN", "Reservation belongs to a different shelter.")
+        events = list(reversed(ddb.list_audit(entity_id=reservation_id)))
+        return {"reservation": res, "events": events}
+
     res = (
         Reservation.objects.select_related("point", "shelter", "request")
         .filter(reservation_id=reservation_id)
@@ -443,6 +694,113 @@ def reserve_stock(
         if check_req_ver
         else None
     )
+
+    ddb = _ddb_store()
+    if ddb:
+        existing = ddb.get_idempotency(actor.user_id, clean_key)
+        if existing:
+            if existing.get("requestHash") != req_hash:
+                raise AppError(
+                    409,
+                    "IDEMPOTENCY_KEY_REUSED",
+                    "This Idempotency-Key was already used with a different reservation payload.",
+                )
+            return json.loads(existing["responseBody"]), True
+
+        req = ddb.get_request(request_id)
+        if not req:
+            raise AppError(404, "REQUEST_NOT_FOUND", f"Shelter request {request_id} not found.")
+        pt = ddb.get_point(point_id)
+        if not pt:
+            raise AppError(404, "POINT_NOT_FOUND", f"Collection point {point_id} not found.")
+        inv = ddb.get_inventory(point_id, req["itemType"])
+        if not inv:
+            raise AppError(
+                409,
+                "STOCK_NOT_AVAILABLE",
+                f"{pt['name']} has no usable {req['itemType']} stock.",
+                refresh_required=True,
+            )
+        if req["status"] != "OPEN":
+            raise AppError(409, "REQUEST_CLOSED", "Shelter request is no longer open.", True)
+        if inv["available"] < qty:
+            raise AppError(
+                409,
+                "INSUFFICIENT_STOCK",
+                f"Only {inv['available']} usable {req['itemType']} unit(s) remain at {pt['name']}.",
+                refresh_required=True,
+            )
+        if req["remainingUnallocated"] < qty:
+            raise AppError(
+                409,
+                "INSUFFICIENT_DEMAND",
+                f"Shelter only needs {req['remainingUnallocated']} more unit(s).",
+                refresh_required=True,
+            )
+
+        now_iso = _now().isoformat()
+        reservation_id = f"res-{uuid.uuid4().hex[:10]}"
+        ref_code = _ref_code()
+        res_dict = {
+            "reservationId": reservation_id,
+            "referenceCode": ref_code,
+            "pointId": pt["pointId"],
+            "pointName": pt["name"],
+            "shelterId": req["shelterId"],
+            "shelterName": req["shelterName"],
+            "requestId": req["requestId"],
+            "volunteerId": actor.user_id,
+            "volunteerName": actor.display_name,
+            "itemType": req["itemType"],
+            "quantity": qty,
+            "status": "RESERVED",
+            "version": 1,
+            "notes": notes,
+            "createdAt": now_iso,
+            "updatedAt": now_iso,
+        }
+        audit_dict = {
+            "eventId": f"evt-{uuid.uuid4().hex[:10]}",
+            "targetEntityType": "RESERVATION",
+            "targetEntityId": reservation_id,
+            "action": "RESERVATION_CREATED",
+            "actorId": actor.user_id,
+            "actorName": actor.display_name,
+            "actorRole": actor.role,
+            "previousState": f"STOCK_AVAIL={inv['available']}",
+            "newState": f"RESERVED ({ref_code})",
+            "previousVersion": inv["version"],
+            "newVersion": inv["version"] + 1,
+            "quantityDelta": -qty,
+            "correlationId": correlation_id,
+            "reason": f"Reserved {qty} {req['itemType']} from {pt['name']} for {req['shelterName']}",
+            "timestamp": now_iso,
+        }
+        try:
+            ddb.reserve_atomic(
+                point_id=point_id,
+                request_id=request_id,
+                item_type=req["itemType"],
+                qty=qty,
+                expected_stock_ver=expected_stock_ver if check_stock_ver else None,
+                expected_req_ver=expected_req_ver if check_req_ver else None,
+                actor_id=actor.user_id,
+                idempotency_key=clean_key,
+                request_hash=req_hash,
+                reservation_dict=res_dict,
+                audit_dict=audit_dict,
+                now=now_iso,
+            )
+            return res_dict, False
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "TransactionCanceledException":
+                raise AppError(
+                    409,
+                    "RESERVATION_CONFLICT",
+                    "The available quantity or shelter demand changed before this reservation could be committed. No stock was deducted.",
+                    refresh_required=True,
+                ) from exc
+            raise
 
     with _TX_LOCK, transaction.atomic():
         # 1. Idempotency fast-path
@@ -602,6 +960,48 @@ def _assert_transition(current: str, target: str) -> None:
 
 def mark_picked_up(actor: Actor, reservation_id: str, payload: dict, correlation_id: str) -> dict:
     expected_version = _require_nonneg_int(payload.get("expectedVersion"), "expectedVersion")
+    ddb = _ddb_store()
+    if ddb:
+        res = ddb.get_reservation(reservation_id)
+        if not res:
+            raise AppError(404, "RESERVATION_NOT_FOUND", f"Reservation {reservation_id} not found.")
+        if actor.role == "VOLUNTEER" and res["volunteerId"] != actor.user_id:
+            raise AppError(403, "FORBIDDEN", "Volunteers can only access their own reservations.")
+        if actor.role != "ADMIN" and res["volunteerId"] != actor.user_id:
+            raise AppError(403, "FORBIDDEN", "Only the assigned volunteer or admin can mark pickup.")
+        _assert_transition(res["status"], "PICKED_UP")
+        now_iso = _now().isoformat()
+        try:
+            updated = ddb.transition_reservation_simple(
+                reservation_id=reservation_id,
+                expected_status="RESERVED",
+                expected_version=expected_version,
+                new_status="PICKED_UP",
+                extra_sets={"pickedUpAt": now_iso},
+                now=now_iso,
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                raise AppError(409, "VERSION_CONFLICT", "Reservation state changed.", True) from exc
+            raise
+        ddb.put_audit(
+            event_id=f"evt-{uuid.uuid4().hex[:10]}",
+            target_entity_type="RESERVATION",
+            target_entity_id=reservation_id,
+            action="RESERVATION_PICKED_UP",
+            actor_id=actor.user_id,
+            actor_name=actor.display_name,
+            actor_role=actor.role,
+            previous_state="RESERVED",
+            new_state="PICKED_UP",
+            previous_version=expected_version,
+            new_version=updated["version"],
+            correlation_id=correlation_id,
+            reason=str(payload.get("note") or f"Picked up at {res['pointName']}")[:200],
+            timestamp=now_iso,
+        )
+        return updated
+
     with _TX_LOCK, transaction.atomic():
         res = _get_res_or_raise(actor, reservation_id)
         if actor.role != "ADMIN" and res.volunteer_id != actor.user_id:
@@ -633,6 +1033,55 @@ def mark_picked_up(actor: Actor, reservation_id: str, payload: dict, correlation
 
 def mark_delivered(actor: Actor, reservation_id: str, payload: dict, correlation_id: str) -> dict:
     expected_version = _require_nonneg_int(payload.get("expectedVersion"), "expectedVersion")
+    ddb = _ddb_store()
+    if ddb:
+        res = ddb.get_reservation(reservation_id)
+        if not res:
+            raise AppError(404, "RESERVATION_NOT_FOUND", f"Reservation {reservation_id} not found.")
+        if (
+            actor.role not in {"ADMIN", "SHELTER_COORDINATOR"}
+            and res["volunteerId"] != actor.user_id
+        ):
+            raise AppError(403, "FORBIDDEN", "Not authorized to mark delivery.")
+        _assert_transition(res["status"], "DELIVERED")
+        req = ddb.get_request(res["requestId"])
+        if not req:
+            raise AppError(404, "REQUEST_NOT_FOUND", f"Shelter request {res['requestId']} not found.")
+        next_status = "FULFILLED" if req["fulfilled"] + res["quantity"] >= req["requested"] else req["status"]
+        now_iso = _now().isoformat()
+        audit_dict = {
+            "eventId": f"evt-{uuid.uuid4().hex[:10]}",
+            "targetEntityType": "RESERVATION",
+            "targetEntityId": reservation_id,
+            "action": "RESERVATION_DELIVERED",
+            "actorId": actor.user_id,
+            "actorName": actor.display_name,
+            "actorRole": actor.role,
+            "previousState": res["status"],
+            "newState": "DELIVERED",
+            "previousVersion": expected_version,
+            "newVersion": expected_version + 1,
+            "quantityDelta": res["quantity"],
+            "correlationId": correlation_id,
+            "reason": str(
+                payload.get("note") or f"Delivered {res['quantity']} {res['itemType']} to {res['shelterName']}"
+            )[:200],
+            "timestamp": now_iso,
+        }
+        try:
+            ddb.deliver_atomic(
+                res=res,
+                expected_version=expected_version,
+                next_req_status=next_status,
+                audit_dict=audit_dict,
+                now=now_iso,
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "TransactionCanceledException":
+                raise AppError(409, "VERSION_CONFLICT", "Reservation or stock state changed.", True) from exc
+            raise
+        return ddb.get_reservation(reservation_id) or res
+
     with _TX_LOCK, transaction.atomic():
         res = _get_res_or_raise(actor, reservation_id)
         if (
@@ -699,6 +1148,46 @@ def mark_delivered(actor: Actor, reservation_id: str, payload: dict, correlation
 def report_issue(actor: Actor, reservation_id: str, payload: dict, correlation_id: str) -> dict:
     expected_version = _require_nonneg_int(payload.get("expectedVersion"), "expectedVersion")
     reason = _require_str(payload.get("reason"), "reason", 240)
+    ddb = _ddb_store()
+    if ddb:
+        res = ddb.get_reservation(reservation_id)
+        if not res:
+            raise AppError(404, "RESERVATION_NOT_FOUND", f"Reservation {reservation_id} not found.")
+        if actor.role != "ADMIN" and res["volunteerId"] != actor.user_id:
+            raise AppError(403, "FORBIDDEN", "Only the assigned volunteer or admin can report an issue.")
+        _assert_transition(res["status"], "ISSUE_REPORTED")
+        now_iso = _now().isoformat()
+        try:
+            updated = ddb.transition_reservation_simple(
+                reservation_id=reservation_id,
+                expected_status="PICKED_UP",
+                expected_version=expected_version,
+                new_status="ISSUE_REPORTED",
+                extra_sets={"issueReason": reason},
+                now=now_iso,
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                raise AppError(409, "VERSION_CONFLICT", "Reservation state changed.", True) from exc
+            raise
+        ddb.put_audit(
+            event_id=f"evt-{uuid.uuid4().hex[:10]}",
+            target_entity_type="RESERVATION",
+            target_entity_id=reservation_id,
+            action="ISSUE_REPORTED",
+            actor_id=actor.user_id,
+            actor_name=actor.display_name,
+            actor_role=actor.role,
+            previous_state="PICKED_UP",
+            new_state="ISSUE_REPORTED",
+            previous_version=expected_version,
+            new_version=updated["version"],
+            correlation_id=correlation_id,
+            reason=reason,
+            timestamp=now_iso,
+        )
+        return updated
+
     with _TX_LOCK, transaction.atomic():
         res = _get_res_or_raise(actor, reservation_id)
         if actor.role != "ADMIN" and res.volunteer_id != actor.user_id:
@@ -733,6 +1222,58 @@ def cancel_reservation(
 ) -> dict:
     expected_version = _require_nonneg_int(payload.get("expectedVersion"), "expectedVersion")
     reason = str(payload.get("reason") or "Cancelled and released back to pool").strip()[:240]
+
+    ddb = _ddb_store()
+    if ddb:
+        res = ddb.get_reservation(reservation_id)
+        if not res:
+            raise AppError(404, "RESERVATION_NOT_FOUND", f"Reservation {reservation_id} not found.")
+        if (
+            actor.role not in {"ADMIN", "COLLECTION_COORDINATOR"}
+            and res["volunteerId"] != actor.user_id
+        ):
+            raise AppError(403, "FORBIDDEN", "Not authorized to cancel this reservation.")
+        if res["status"] == "ISSUE_REPORTED" and actor.role != "ADMIN":
+            raise AppError(
+                403, "FORBIDDEN", "Only an admin can cancel a reservation with an open issue."
+            )
+        _assert_transition(res["status"], "CANCELLED")
+        now_iso = _now().isoformat()
+        audit_dict = {
+            "eventId": f"evt-{uuid.uuid4().hex[:10]}",
+            "targetEntityType": "RESERVATION",
+            "targetEntityId": reservation_id,
+            "action": "RESERVATION_CANCELLED",
+            "actorId": actor.user_id,
+            "actorName": actor.display_name,
+            "actorRole": actor.role,
+            "previousState": res["status"],
+            "newState": "CANCELLED",
+            "previousVersion": expected_version,
+            "newVersion": expected_version + 1,
+            "quantityDelta": res["quantity"],
+            "correlationId": correlation_id,
+            "reason": reason,
+            "timestamp": now_iso,
+        }
+        try:
+            ddb.cancel_atomic(
+                res=res,
+                expected_version=expected_version,
+                reason=reason,
+                audit_dict=audit_dict,
+                now=now_iso,
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "TransactionCanceledException":
+                raise AppError(
+                    409,
+                    "CANCEL_CONFLICT",
+                    "Reservation was already cancelled or modified. Stock was not released twice.",
+                    refresh_required=True,
+                ) from exc
+            raise
+        return ddb.get_reservation(reservation_id) or res
 
     with _TX_LOCK, transaction.atomic():
         res = _get_res_or_raise(actor, reservation_id)

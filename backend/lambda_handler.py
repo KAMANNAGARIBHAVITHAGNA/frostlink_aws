@@ -20,7 +20,12 @@ _WSGI_APP = get_wsgi_application()
 
 
 def _bootstrap_db() -> None:
-    """Ensure SQLite schema and initial FrostLink dataset exist in writable /tmp storage."""
+    """Ensure initial FrostLink dataset exists in DynamoDB (prod) or SQLite (local)."""
+    ddb_table = os.environ.get("DYNAMODB_TABLE_NAME", "").strip()
+    if ddb_table:
+        from core.dynamodb_ops import get_ops_store
+
+        get_ops_store(ddb_table).ensure_seeded()
     if os.environ.get("SQLITE_PATH") != "/tmp/frostlink.sqlite3":
         return
     tables = connection.introspection.table_names()
