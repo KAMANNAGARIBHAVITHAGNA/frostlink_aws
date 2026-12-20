@@ -84,15 +84,18 @@ jobs:
             --resolve-s3 \
             --parameter-overrides \
               Environment=prod \
-              AllowedOrigin="${{ vars.ALLOWED_ORIGIN || 'http://localhost:3000' }}"
+              AllowedOrigin="${{ vars.ALLOWED_ORIGIN || 'http://localhost:3000' }}" \
+              DjangoSecretKey="${{ secrets.DJANGO_SECRET_KEY }}"
 
       - name: Post-deployment smoke test
         if: steps.check_oidc.outputs.enabled == 'true'
         run: |
+          set -euo pipefail
           API_URL=$(aws cloudformation describe-stacks \
             --stack-name frostlink-production \
             --region ap-south-1 \
             --query "Stacks[0].Outputs[?OutputKey=='ApiBaseUrl'].OutputValue" \
             --output text)
           echo "Smoke testing ${API_URL}/api/v1/health"
-          curl -fsSL "${API_URL}/api/v1/health" | tee /dev/stderr
+          RESPONSE=$(curl -fsS "${API_URL}/api/v1/health")
+          echo "${RESPONSE}"
