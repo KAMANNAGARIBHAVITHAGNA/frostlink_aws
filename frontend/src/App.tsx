@@ -21,7 +21,14 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiError, SESSION_STORAGE_KEY } from './lib/api';
-import { cognitoSignOut, isCognitoConfigured } from './lib/cognito';
+import { cognitoRefreshSession, cognitoSignOut, isCognitoConfigured } from './lib/cognito';
+import {
+  clearSessionCookie,
+  clearSessionUrl,
+  getSessionCookie,
+  rotateSession,
+  syncSessionUrl,
+} from './lib/session';
 import { ROLE_LABELS } from './lib/format';
 import { ActionSuccessLottie, type ReliefStage } from './components/ActionSuccessLottie';
 import type {
@@ -234,31 +241,45 @@ export function App({ initialTab }: { initialTab?: NavTab } = {}) {
     setHasSession(Boolean(token));
 
     if (isCognitoConfigured()) {
+      const continueWithSession = () => {
+        const sid = getSessionCookie() ?? rotateSession();
+        syncSessionUrl(sid);
+        setHasSession(true);
+        const pendingRaw = window.localStorage.getItem('frostlink_pending_onboarding');
+        if (pendingRaw) {
+          window.localStorage.removeItem('frostlink_pending_onboarding');
+          try {
+            const pending = JSON.parse(pendingRaw) as { role?: string; scopeId?: string };
+            if (pending.role) {
+              api
+                .completeOnboarding({ role: pending.role, scopeId: pending.scopeId || undefined })
+                .catch(() => {
+                  // Already onboarded or rejected server-side; continue loading profile
+                })
+                .finally(() => {
+                  loadAll('');
+                });
+              return;
+            }
+          } catch {
+            // Ignore malformed JSON and continue loading
+          }
+        }
+        loadAll('');
+      };
+
       if (!token) {
-        window.location.replace('/login');
+        cognitoRefreshSession().then((refreshed) => {
+          if (refreshed) {
+            window.localStorage.setItem(SESSION_STORAGE_KEY, refreshed);
+            continueWithSession();
+          } else {
+            window.location.replace('/login');
+          }
+        });
         return;
       }
-      const pendingRaw = window.localStorage.getItem('frostlink_pending_onboarding');
-      if (pendingRaw) {
-        window.localStorage.removeItem('frostlink_pending_onboarding');
-        try {
-          const pending = JSON.parse(pendingRaw) as { role?: string; scopeId?: string };
-          if (pending.role) {
-            api
-              .completeOnboarding({ role: pending.role, scopeId: pending.scopeId || undefined })
-              .catch(() => {
-                // Already onboarded or rejected server-side; continue loading profile
-              })
-              .finally(() => {
-                loadAll('');
-              });
-            return;
-          }
-        } catch {
-          // Ignore malformed JSON and continue loading
-        }
-      }
-      loadAll('');
+      continueWithSession();
       return;
     }
 
@@ -293,6 +314,8 @@ export function App({ initialTab }: { initialTab?: NavTab } = {}) {
     }
     if (typeof window !== 'undefined') {
       window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      clearSessionCookie();
+      clearSessionUrl();
       window.location.href = '/login';
     }
   };

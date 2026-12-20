@@ -15,7 +15,8 @@ import {
   Warehouse,
 } from 'lucide-react';
 import { api, ApiError, SESSION_STORAGE_KEY } from '../../lib/api';
-import { cognitoSignIn, isCognitoConfigured } from '../../lib/cognito';
+import { cognitoRefreshSession, cognitoSignIn, isCognitoConfigured } from '../../lib/cognito';
+import { getSessionCookie, rotateSession } from '../../lib/session';
 
 const DEMO_ACCOUNTS = [
   { label: 'Volunteer', name: 'Asha Patel', email: 'asha@frostlink.demo', Icon: HeartHandshake },
@@ -34,10 +35,23 @@ export default function LoginPage() {
   const useCognito = isCognitoConfigured();
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.localStorage.getItem(SESSION_STORAGE_KEY)) {
-      router.replace('/console');
+    if (typeof window === 'undefined') return;
+    const existingToken = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    if (existingToken) {
+      const sid = getSessionCookie() ?? rotateSession();
+      router.replace(`/console?sid=${encodeURIComponent(sid)}`);
+      return;
     }
-  }, [router]);
+    if (useCognito) {
+      cognitoRefreshSession().then((refreshed) => {
+        if (refreshed) {
+          window.localStorage.setItem(SESSION_STORAGE_KEY, refreshed);
+          const sid = getSessionCookie() ?? rotateSession();
+          router.replace(`/console?sid=${encodeURIComponent(sid)}`);
+        }
+      });
+    }
+  }, [router, useCognito]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -51,7 +65,8 @@ export default function LoginPage() {
         const res = await api.login({ email: email.trim(), password });
         window.localStorage.setItem(SESSION_STORAGE_KEY, res.data.token);
       }
-      router.push('/console');
+      const newSid = rotateSession();
+      router.push(`/console?sid=${encodeURIComponent(newSid)}`);
     } catch (err) {
       setError(
         err instanceof ApiError || err instanceof Error

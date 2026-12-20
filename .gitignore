@@ -34,3 +34,6 @@ npm-debug.log*
 
 # SAM / AWS local build artifacts
 .aws-sam/
+
+# Local personal demo script (ignored by git)
+YOUTUBE_DEMO_SCRIPT.md

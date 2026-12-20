@@ -1,3 +1,4 @@
+import { cognitoRefreshSession } from './cognito';
 import type {
   AuditEvent,
   CollectionPoint,
@@ -56,6 +57,7 @@ async function request<T>(
     token?: string | null;
     body?: Record<string, unknown>;
     idempotencyKey?: string;
+    _retried?: boolean;
   } = {},
 ): Promise<{ data: T; statusCode: number; correlationId: string; replayed: boolean }> {
   const headers: Record<string, string> = {
@@ -80,6 +82,26 @@ async function request<T>(
     headers,
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
+
+  // Silently refresh expired Cognito ID token once using the stored refresh token
+  if (
+    res.status === 401 &&
+    !options._retried &&
+    options.token === undefined &&
+    !options.actorKey?.startsWith('vol-lab-')
+  ) {
+    const refreshed = await cognitoRefreshSession();
+    if (refreshed) {
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(SESSION_STORAGE_KEY, refreshed);
+        } catch {
+          // Ignore storage quota issues
+        }
+      }
+      return request<T>(path, { ...options, token: refreshed, _retried: true });
+    }
+  }
 
   const correlationId = res.headers.get('x-correlation-id') ?? 'unknown';
   const replayed = res.headers.get('x-idempotency-replayed') === 'true';

@@ -102,6 +102,33 @@ export function cognitoSignIn(email: string, password: string): Promise<{ idToke
   });
 }
 
+export function cognitoRefreshSession(): Promise<string | null> {
+  if (!isCognitoConfigured()) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const current = getUserPool().getCurrentUser();
+      if (!current) {
+        resolve(null);
+        return;
+      }
+      current.getSession(
+        (
+          err: Error | null,
+          session: { isValid: () => boolean; getIdToken: () => { getJwtToken: () => string } } | null,
+        ) => {
+          if (err || !session || !session.isValid()) {
+            resolve(null);
+            return;
+          }
+          resolve(session.getIdToken().getJwtToken());
+        },
+      );
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 export function cognitoSignOut(): void {
   if (!isCognitoConfigured()) return;
   try {

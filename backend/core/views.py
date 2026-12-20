@@ -7,6 +7,7 @@ from django.http import HttpRequest, JsonResponse
 
 from . import account_services, services
 from .auth import DEMO_ACTORS, AppError, require_role, resolve_actor
+from .cache import cache_get, cache_set, invalidate_all
 from .dynamodb_ops import get_ops_store
 from .models import AuditEvent, CollectionPoint, InventoryItem, Reservation, Shelter, ShelterRequest
 from .rate_limit import check_rate_limit
@@ -27,9 +28,16 @@ def _json_body(request: HttpRequest) -> dict:
         return {}
 
 
-def _respond(payload: dict, status: int, corr_id: str, replayed: bool | None = None) -> JsonResponse:
+def _respond(
+    payload: dict,
+    status: int,
+    corr_id: str,
+    replayed: bool | None = None,
+    cache_control: str = "no-store",
+) -> JsonResponse:
     res = JsonResponse(payload, status=status)
     res["x-correlation-id"] = corr_id
+    res["Cache-Control"] = cache_control
     if replayed is not None:
         res["x-idempotency-replayed"] = "true" if replayed else "false"
     return res
@@ -233,8 +241,22 @@ def overview(request: HttpRequest) -> JsonResponse:
     try:
         actor = resolve_actor(_headers_lower(request))
         check_rate_limit(actor.user_id, "read")
+        cached = cache_get("overview")
+        if cached is not None:
+            return _respond(
+                {"summary": cached, "correlationId": corr_id, "cached": True},
+                200,
+                corr_id,
+                cache_control="private, max-age=5",
+            )
         summary = services.get_overview_summary(_storage_mode())
-        return _respond({"summary": summary, "correlationId": corr_id}, 200, corr_id)
+        cache_set("overview", summary)
+        return _respond(
+            {"summary": summary, "correlationId": corr_id, "cached": False},
+            200,
+            corr_id,
+            cache_control="private, max-age=5",
+        )
     except Exception as exc:
         return _handle_error(exc, corr_id)
 
@@ -245,14 +267,30 @@ def points(request: HttpRequest) -> JsonResponse:
         actor = resolve_actor(_headers_lower(request))
         if request.method == "GET":
             check_rate_limit(actor.user_id, "read")
+            cached = cache_get("points")
+            if cached is not None:
+                return _respond(
+                    {"points": cached, "correlationId": corr_id},
+                    200,
+                    corr_id,
+                    cache_control="private, max-age=5",
+                )
             ddb = _ddb_store()
             if ddb:
-                return _respond({"points": ddb.list_points(), "correlationId": corr_id}, 200, corr_id)
-            items = [p.to_dict() for p in CollectionPoint.objects.all().order_by("name")]
-            return _respond({"points": items, "correlationId": corr_id}, 200, corr_id)
+                items = ddb.list_points()
+            else:
+                items = [p.to_dict() for p in CollectionPoint.objects.all().order_by("name")]
+            cache_set("points", items)
+            return _respond(
+                {"points": items, "correlationId": corr_id},
+                200,
+                corr_id,
+                cache_control="private, max-age=5",
+            )
         if request.method == "POST":
             check_rate_limit(actor.user_id, "admin")
             pt = services.create_collection_point(actor, _json_body(request), corr_id)
+            invalidate_all()
             return _respond({"point": pt, "correlationId": corr_id}, 201, corr_id)
         return _handle_error(AppError(405, "METHOD_NOT_ALLOWED", "Method not allowed."), corr_id)
     except Exception as exc:
@@ -264,14 +302,26 @@ def inventory_list(request: HttpRequest) -> JsonResponse:
     try:
         actor = resolve_actor(_headers_lower(request))
         check_rate_limit(actor.user_id, "read")
+        cached = cache_get("inventory")
+        if cached is not None:
+            return _respond(
+                {"inventory": cached, "correlationId": corr_id},
+                200,
+                corr_id,
+                cache_control="private, max-age=5",
+            )
         ddb = _ddb_store()
         if ddb:
-            return _respond(
-                {"inventory": ddb.list_inventory(), "correlationId": corr_id}, 200, corr_id
-            )
-        qs = InventoryItem.objects.select_related("point").order_by("point__name", "item_type")
+            items = ddb.list_inventory()
+        else:
+            qs = InventoryItem.objects.select_related("point").order_by("point__name", "item_type")
+            items = [i.to_dict() for i in qs]
+        cache_set("inventory", items)
         return _respond(
-            {"inventory": [i.to_dict() for i in qs], "correlationId": corr_id}, 200, corr_id
+            {"inventory": items, "correlationId": corr_id},
+            200,
+            corr_id,
+            cache_control="private, max-age=5",
         )
     except Exception as exc:
         return _handle_error(exc, corr_id)
@@ -308,6 +358,7 @@ def stock_movements(request: HttpRequest, point_id: str) -> JsonResponse:
         if request.method != "POST":
             raise AppError(405, "METHOD_NOT_ALLOWED", "POST required.")
         inv = services.record_stock_movement(actor, point_id, _json_body(request), corr_id)
+        invalidate_all()
         return _respond({"inventory": inv, "correlationId": corr_id}, 200, corr_id)
     except Exception as exc:
         return _handle_error(exc, corr_id)
@@ -318,11 +369,26 @@ def shelters(request: HttpRequest) -> JsonResponse:
     try:
         actor = resolve_actor(_headers_lower(request))
         check_rate_limit(actor.user_id, "read")
+        cached = cache_get("shelters")
+        if cached is not None:
+            return _respond(
+                {"shelters": cached, "correlationId": corr_id},
+                200,
+                corr_id,
+                cache_control="private, max-age=5",
+            )
         ddb = _ddb_store()
         if ddb:
-            return _respond({"shelters": ddb.list_shelters(), "correlationId": corr_id}, 200, corr_id)
-        items = [s.to_dict() for s in Shelter.objects.all().order_by("name")]
-        return _respond({"shelters": items, "correlationId": corr_id}, 200, corr_id)
+            items = ddb.list_shelters()
+        else:
+            items = [s.to_dict() for s in Shelter.objects.all().order_by("name")]
+        cache_set("shelters", items)
+        return _respond(
+            {"shelters": items, "correlationId": corr_id},
+            200,
+            corr_id,
+            cache_control="private, max-age=5",
+        )
     except Exception as exc:
         return _handle_error(exc, corr_id)
 
@@ -334,24 +400,36 @@ def shelter_requests(request: HttpRequest) -> JsonResponse:
         if request.method == "GET":
             check_rate_limit(actor.user_id, "read")
             status_filter = request.GET.get("status", "").upper()
-            ddb = _ddb_store()
-            if ddb:
+            cache_key = f"requests:{status_filter or 'ALL'}"
+            cached = cache_get(cache_key)
+            if cached is not None:
                 return _respond(
-                    {"requests": ddb.list_requests(status_filter), "correlationId": corr_id},
+                    {"requests": cached, "correlationId": corr_id},
                     200,
                     corr_id,
+                    cache_control="private, max-age=5",
                 )
-            qs = ShelterRequest.objects.select_related("shelter").all()
-            if status_filter and status_filter != "ALL":
-                qs = qs.filter(status=status_filter)
-            rank = {"CRITICAL": 0, "HIGH": 1, "NORMAL": 2}
-            items = sorted(qs, key=lambda r: (rank.get(r.priority, 3), r.due_date))
+            ddb = _ddb_store()
+            if ddb:
+                payload_items = ddb.list_requests(status_filter)
+            else:
+                qs = ShelterRequest.objects.select_related("shelter").all()
+                if status_filter and status_filter != "ALL":
+                    qs = qs.filter(status=status_filter)
+                rank = {"CRITICAL": 0, "HIGH": 1, "NORMAL": 2}
+                items = sorted(qs, key=lambda r: (rank.get(r.priority, 3), r.due_date))
+                payload_items = [r.to_dict() for r in items]
+            cache_set(cache_key, payload_items)
             return _respond(
-                {"requests": [r.to_dict() for r in items], "correlationId": corr_id}, 200, corr_id
+                {"requests": payload_items, "correlationId": corr_id},
+                200,
+                corr_id,
+                cache_control="private, max-age=5",
             )
         if request.method == "POST":
             check_rate_limit(actor.user_id, "admin")
             req_data = services.create_shelter_request(actor, _json_body(request), corr_id)
+            invalidate_all()
             return _respond({"request": req_data, "correlationId": corr_id}, 201, corr_id)
         raise AppError(405, "METHOD_NOT_ALLOWED", "Method not allowed.")
     except Exception as exc:
@@ -365,6 +443,7 @@ def shelter_request_detail(request: HttpRequest, request_id: str) -> JsonRespons
         if request.method != "PATCH":
             raise AppError(405, "METHOD_NOT_ALLOWED", "PATCH required.")
         updated = services.update_shelter_request(actor, request_id, _json_body(request), corr_id)
+        invalidate_all()
         return _respond({"request": updated, "correlationId": corr_id}, 200, corr_id)
     except Exception as exc:
         return _handle_error(exc, corr_id)
@@ -379,6 +458,8 @@ def reservations(request: HttpRequest) -> JsonResponse:
         check_rate_limit(actor.user_id, "reservation_create")
         idemp_key = request.headers.get("idempotency-key", "")
         res_data, replayed = services.reserve_stock(actor, _json_body(request), idemp_key, corr_id)
+        if not replayed:
+            invalidate_all()
         return _respond(
             {"reservation": res_data, "replayed": replayed, "correlationId": corr_id},
             200 if replayed else 201,
@@ -434,6 +515,7 @@ def reservation_pickup(request: HttpRequest, reservation_id: str) -> JsonRespons
     try:
         actor = resolve_actor(_headers_lower(request))
         res_data = services.mark_picked_up(actor, reservation_id, _json_body(request), corr_id)
+        invalidate_all()
         return _respond({"reservation": res_data, "correlationId": corr_id}, 200, corr_id)
     except Exception as exc:
         return _handle_error(exc, corr_id)
@@ -444,6 +526,7 @@ def reservation_delivery(request: HttpRequest, reservation_id: str) -> JsonRespo
     try:
         actor = resolve_actor(_headers_lower(request))
         res_data = services.mark_delivered(actor, reservation_id, _json_body(request), corr_id)
+        invalidate_all()
         return _respond({"reservation": res_data, "correlationId": corr_id}, 200, corr_id)
     except Exception as exc:
         return _handle_error(exc, corr_id)
@@ -454,6 +537,7 @@ def reservation_issue(request: HttpRequest, reservation_id: str) -> JsonResponse
     try:
         actor = resolve_actor(_headers_lower(request))
         res_data = services.report_issue(actor, reservation_id, _json_body(request), corr_id)
+        invalidate_all()
         return _respond({"reservation": res_data, "correlationId": corr_id}, 200, corr_id)
     except Exception as exc:
         return _handle_error(exc, corr_id)
@@ -465,6 +549,7 @@ def reservation_cancel(request: HttpRequest, reservation_id: str) -> JsonRespons
         actor = resolve_actor(_headers_lower(request))
         check_rate_limit(actor.user_id, "reservation_cancel")
         res_data = services.cancel_reservation(actor, reservation_id, _json_body(request), corr_id)
+        invalidate_all()
         return _respond({"reservation": res_data, "correlationId": corr_id}, 200, corr_id)
     except Exception as exc:
         return _handle_error(exc, corr_id)
@@ -503,6 +588,7 @@ def demo_reset(request: HttpRequest) -> JsonResponse:
             raise AppError(403, "FORBIDDEN", "Demo reset is disabled in this environment.")
         preset = "concurrency" if _json_body(request).get("preset") == "concurrency" else "standard"
         seed_demo_data(preset)
+        invalidate_all()
         return _respond(
             {
                 "ok": True,
