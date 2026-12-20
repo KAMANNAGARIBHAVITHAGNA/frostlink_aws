@@ -165,6 +165,29 @@ def get_profile_for_actor(actor: Actor) -> dict:
     user = UserProfile.objects.filter(user_id=actor.user_id).first()
     if user:
         return user.to_safe_dict()
+
+    # Auto-provision trusted profile record for authenticated Amazon Cognito users
+    if not actor.is_demo:
+        email = actor.email or f"{actor.user_id[:16]}@cognito.frostlink.local"
+        user, _ = UserProfile.objects.get_or_create(
+            user_id=actor.user_id,
+            defaults={
+                "email": email,
+                "email_verified": actor.email_verified,
+                "password_hash": "",
+                "full_name": actor.display_name,
+                "display_name": actor.display_name,
+                "phone": "",
+                "role": actor.role if actor.role in ALL_ROLES else "VOLUNTEER",
+                "organisation": "FrostLink Relief Network",
+                "scope_id": actor.scope_id or "",
+                "account_status": "ACTIVE",
+                "auth_provider": "cognito",
+                "notification_prefs": default_notifications_for_role(actor.role),
+            },
+        )
+        return user.to_safe_dict()
+
     # Fallback safe representation for synthetic concurrency test actors
     return {
         "userId": actor.user_id,

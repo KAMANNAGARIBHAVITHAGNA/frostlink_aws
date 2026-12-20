@@ -232,13 +232,7 @@ export default function SignupPage() {
             </form>
           ) : (
           <form onSubmit={handleSubmit} className="mt-7 space-y-6">
-            {/* Role selection cards (demo mode only — Cognito enforces role server-side) */}
-            {useCognito ? (
-              <div className="rounded-2xl border border-[#DCE5D7] bg-[#F6F8F3] p-4 text-xs text-[#2F4534]">
-                New accounts are created as <strong>Volunteer</strong> by default. Coordinator and
-                Admin roles are assigned server-side by an administrator in Amazon Cognito.
-              </div>
-            ) : (
+            {/* Role selection cards (Admin is invite-only and never selectable) */}
             <div>
               <div className="mb-2.5 text-xs font-semibold text-[#2F4534]">Select your role</div>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -279,7 +273,6 @@ export default function SignupPage() {
                 })}
               </div>
             </div>
-            )}
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
@@ -430,7 +423,7 @@ export default function SignupPage() {
               </ul>
             </div>
 
-            {!useCognito && (role === 'COLLECTION_COORDINATOR' || role === 'SHELTER_COORDINATOR') && (
+            {(role === 'COLLECTION_COORDINATOR' || role === 'SHELTER_COORDINATOR') && (
               <div>
                 <label htmlFor="su-scope" className="mb-1.5 block text-xs font-medium text-[#2F4534]">
                   {role === 'COLLECTION_COORDINATOR'

@@ -43,6 +43,9 @@ export function SettingsView({
 }: Props) {
   const isAdmin = profile.role === 'ADMIN';
   const [section, setSection] = useState<SettingsSection>('workspace');
+  const [displayName, setDisplayName] = useState(profile.displayName);
+  const [phone, setPhone] = useState(profile.phone);
+  const [savingPrefs, setSavingPrefs] = useState(false);
   const [prefs, setPrefs] = useState<Record<string, boolean>>(profile.notificationPrefs ?? {});
   const [savingNotif, setSavingNotif] = useState(false);
 
@@ -53,8 +56,26 @@ export function SettingsView({
   const [adminBusy, setAdminBusy] = useState<string | null>(null);
 
   useEffect(() => {
+    setDisplayName(profile.displayName);
+    setPhone(profile.phone);
     setPrefs(profile.notificationPrefs ?? {});
   }, [profile]);
+
+  async function savePersonalPreferences() {
+    setSavingPrefs(true);
+    try {
+      const res = await api.updateMyProfile(
+        { displayName: displayName.trim(), phone: phone.trim() },
+        actorKey,
+      );
+      onProfileUpdated(res.data.user);
+      onToast('Personal preferences saved.');
+    } catch (err) {
+      onToast(err instanceof ApiError ? err.message : 'Unable to save preferences.', 'error');
+    } finally {
+      setSavingPrefs(false);
+    }
+  }
 
   useEffect(() => {
     if (!isAdmin || section !== 'admin') return;
@@ -113,6 +134,7 @@ export function SettingsView({
   }
 
   const navItems: Array<{ id: SettingsSection; label: string; Icon: typeof Sliders }> = [
+    { id: 'preferences', label: 'Personal Preferences', Icon: Sliders },
     { id: 'workspace', label: 'Workspace & Access', Icon: ShieldCheck },
     { id: 'notifications', label: 'Notifications', Icon: Bell },
     { id: 'security', label: 'Security & Sign out', Icon: Lock },
@@ -156,6 +178,62 @@ export function SettingsView({
 
         {/* Main Content Panel */}
         <div className="space-y-5 lg:col-span-9">
+          {section === 'preferences' && (
+            <section className="rounded-[22px] border border-[#D4DFCE] bg-white p-6">
+              <h2 className="text-base font-semibold text-[#2F4534]">Personal Preferences</h2>
+              <p className="mt-1 text-xs text-[#5E755F]">
+                Update your permitted display details. Role, organisation, and scope are controlled
+                by administrators.
+              </p>
+              <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="st-display" className="mb-1.5 block text-xs font-medium text-[#5E755F]">
+                    Display name
+                  </label>
+                  <input
+                    id="st-display"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    className="min-h-[44px] w-full rounded-full border border-[#C9D6C3] bg-white px-4 text-sm text-[#2F4534]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="st-phone" className="mb-1.5 block text-xs font-medium text-[#5E755F]">
+                    Phone number
+                  </label>
+                  <input
+                    id="st-phone"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="Not provided"
+                    className="min-h-[44px] w-full rounded-full border border-[#C9D6C3] bg-white px-4 text-sm text-[#2F4534]"
+                  />
+                </div>
+              </div>
+              <div className="mt-5 flex flex-wrap gap-2.5">
+                <button
+                  type="button"
+                  disabled={savingPrefs}
+                  onClick={savePersonalPreferences}
+                  className="min-h-[44px] w-full rounded-full bg-[#2F4534] px-6 text-sm font-medium text-[#F9F2E9] hover:bg-[#3E5A44] disabled:opacity-60 sm:w-auto"
+                >
+                  {savingPrefs ? 'Saving...' : 'Save Changes'}
+                </button>
+                <button
+                  type="button"
+                  disabled={savingPrefs}
+                  onClick={() => {
+                    setDisplayName(profile.displayName);
+                    setPhone(profile.phone);
+                  }}
+                  className="min-h-[44px] w-full rounded-full border border-[#C9D6C3] px-5 text-sm font-medium text-[#2F4534] hover:bg-[#E8EFE4] disabled:opacity-60 sm:w-auto"
+                >
+                  Cancel
+                </button>
+              </div>
+            </section>
+          )}
+
           {section === 'workspace' && (
             <section className="rounded-[22px] border border-[#D4DFCE] bg-white p-6">
               <div className="flex items-center gap-2 text-base font-semibold text-[#2F4534]">
@@ -358,12 +436,16 @@ export function SettingsView({
                   Platform Demo Controls (Admin Only)
                 </h3>
                 <p className="mt-1 text-xs text-[#7D3A3A]">
-                  Environment: Local Demo Mode. Resets seeded inventory, requests, and reservations.
+                  Environment: {profile.isDemo ? 'Local Demo Mode' : 'Production (AWS)'}.{' '}
+                  {profile.isDemo
+                    ? 'Resets seeded inventory, requests, and reservations.'
+                    : 'Demo reset is disabled in production to protect live operational data.'}
                 </p>
                 <button
                   type="button"
+                  disabled={!profile.isDemo}
                   onClick={handleDemoReset}
-                  className="mt-4 min-h-[40px] rounded-full bg-[#A62626] px-5 text-xs font-medium text-white hover:bg-[#8A1F1F]"
+                  className="mt-4 min-h-[40px] rounded-full bg-[#A62626] px-5 text-xs font-medium text-white hover:bg-[#8A1F1F] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   Reset demo environment
                 </button>

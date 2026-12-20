@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { BadgeCheck, ShieldCheck } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { ROLE_LABELS, formatDateTime } from '../lib/format';
@@ -18,6 +18,12 @@ export function ProfileView({ profile, actorKey, onProfileUpdated, onToast }: Pr
   const [displayName, setDisplayName] = useState(profile.displayName);
   const [phone, setPhone] = useState(profile.phone);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setFullName(profile.fullName);
+    setDisplayName(profile.displayName);
+    setPhone(profile.phone);
+  }, [profile.userId, profile.fullName, profile.displayName, profile.phone]);
 
   const initials = profile.displayName
     .split(' ')
@@ -186,7 +192,7 @@ export function ProfileView({ profile, actorKey, onProfileUpdated, onToast }: Pr
               },
               {
                 label: 'Account created',
-                value: profile.createdAt ? formatDateTime(profile.createdAt) : 'Demo session',
+                value: profile.createdAt ? formatDateTime(profile.createdAt) : 'Not provided',
               },
               { label: 'Account status', value: profile.accountStatus },
             ].map((row) => (

@@ -10,10 +10,30 @@ import os
 from typing import Any
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "frostlink.settings")
+os.environ.setdefault("SQLITE_PATH", "/tmp/frostlink.sqlite3")
 
+from django.core.management import call_command  # noqa: E402
 from django.core.wsgi import get_wsgi_application  # noqa: E402
+from django.db import connection  # noqa: E402
 
 _WSGI_APP = get_wsgi_application()
+
+
+def _bootstrap_db() -> None:
+    """Ensure SQLite schema and initial FrostLink dataset exist in writable /tmp storage."""
+    if os.environ.get("SQLITE_PATH") != "/tmp/frostlink.sqlite3":
+        return
+    tables = connection.introspection.table_names()
+    if "core_collectionpoint" not in tables:
+        call_command("migrate", verbosity=0, interactive=False)
+    from core.models import CollectionPoint
+    from core.seed import seed_demo_data
+
+    if not CollectionPoint.objects.exists():
+        seed_demo_data()
+
+
+_bootstrap_db()
 
 
 def _build_environ(event: dict[str, Any]) -> dict[str, Any]:

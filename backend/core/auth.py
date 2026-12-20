@@ -29,6 +29,8 @@ class Actor:
     role: str
     scope_id: Optional[str] = None
     is_demo: bool = True
+    email: str = ""
+    email_verified: bool = False
 
     def to_dict(self, key: str = "") -> dict:
         data = {
@@ -92,12 +94,15 @@ def resolve_actor(headers: dict[str, str]) -> Actor:
             or f"User {sub[:8]}"
         )
         scope_id = headers.get("x-cognito-scope", "").strip() or None
+        email = headers.get("x-cognito-email", "").strip().lower()
         return Actor(
             user_id=sub,
             display_name=display_name,
             role=role,
             scope_id=scope_id,
             is_demo=False,
+            email=email,
+            email_verified=bool(email),
         )
 
     # 1. Check opaque backend session token (Authorization: Bearer <token>) in local demo mode
