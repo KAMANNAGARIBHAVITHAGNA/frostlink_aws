@@ -15,6 +15,7 @@ import {
   Warehouse,
 } from 'lucide-react';
 import { api, ApiError, SESSION_STORAGE_KEY } from '../../lib/api';
+import { cognitoSignIn, isCognitoConfigured } from '../../lib/cognito';
 
 const DEMO_ACCOUNTS = [
   { label: 'Volunteer', name: 'Asha Patel', email: 'asha@frostlink.demo', Icon: HeartHandshake },
@@ -30,6 +31,7 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const useCognito = isCognitoConfigured();
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.localStorage.getItem(SESSION_STORAGE_KEY)) {
@@ -42,11 +44,20 @@ export default function LoginPage() {
     setError(null);
     setBusy(true);
     try {
-      const res = await api.login({ email: email.trim(), password });
-      window.localStorage.setItem(SESSION_STORAGE_KEY, res.data.token);
+      if (useCognito) {
+        const res = await cognitoSignIn(email.trim(), password);
+        window.localStorage.setItem(SESSION_STORAGE_KEY, res.idToken);
+      } else {
+        const res = await api.login({ email: email.trim(), password });
+        window.localStorage.setItem(SESSION_STORAGE_KEY, res.data.token);
+      }
       router.push('/console');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to sign in. Check that Django is running.');
+      setError(
+        err instanceof ApiError || err instanceof Error
+          ? err.message
+          : 'Unable to sign in.',
+      );
     } finally {
       setBusy(false);
     }
@@ -167,31 +178,33 @@ export default function LoginPage() {
               </button>
             </form>
 
-            {/* Quick-fill demo role accounts */}
-            <div className="mt-8 border-t border-[#C9D6C3] pt-6">
-              <div className="mb-3 flex items-center justify-between text-[11px] font-medium tracking-wider text-[#5E755F] uppercase">
-                <span>Quick-fill demo accounts</span>
-                <span className="font-mono-code lowercase">pw: frostlink-demo</span>
+            {/* Quick-fill demo role accounts (only in local demo mode) */}
+            {!useCognito && (
+              <div className="mt-8 border-t border-[#C9D6C3] pt-6">
+                <div className="mb-3 flex items-center justify-between text-[11px] font-medium tracking-wider text-[#5E755F] uppercase">
+                  <span>Quick-fill demo accounts</span>
+                  <span className="font-mono-code lowercase">pw: frostlink-demo</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {DEMO_ACCOUNTS.map(({ label, name, email: demoEmail, Icon }) => (
+                    <button
+                      key={demoEmail}
+                      type="button"
+                      onClick={() => fillDemo(demoEmail)}
+                      className="flex items-center gap-2.5 rounded-2xl border border-[#C9D6C3] bg-white/80 p-3 text-left transition-colors hover:border-[#2F4534] hover:bg-white"
+                    >
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#E8EFE4] text-[#2F4534]">
+                        <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-semibold text-[#2F4534]">{label}</div>
+                        <div className="truncate text-[11px] text-[#5E755F]">{name}</div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                {DEMO_ACCOUNTS.map(({ label, name, email: demoEmail, Icon }) => (
-                  <button
-                    key={demoEmail}
-                    type="button"
-                    onClick={() => fillDemo(demoEmail)}
-                    className="flex items-center gap-2.5 rounded-2xl border border-[#C9D6C3] bg-white/80 p-3 text-left transition-colors hover:border-[#2F4534] hover:bg-white"
-                  >
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#E8EFE4] text-[#2F4534]">
-                      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-semibold text-[#2F4534]">{label}</div>
-                      <div className="truncate text-[11px] text-[#5E755F]">{name}</div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
+            )}
 
             <p className="mt-7 text-center text-sm text-[#5E755F]">
               New to FrostLink?{' '}

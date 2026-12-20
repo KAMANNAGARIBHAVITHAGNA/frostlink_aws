@@ -78,27 +78,6 @@ VOLUNTEER_PATTERN = re.compile(r"^vol-[a-zA-Z0-9_-]{1,32}$")
 
 
 def resolve_actor(headers: dict[str, str]) -> Actor:
-    # 1. Check opaque backend session token (Authorization: Bearer <token>)
-    auth_header = headers.get("authorization", "").strip()
-    if auth_header.lower().startswith("bearer "):
-        token = auth_header[7:].strip()
-        if token:
-            from .models import AuthSession
-
-            session = AuthSession.objects.select_related("user").filter(token=token).first()
-            if not session:
-                raise AppError(401, "UNAUTHENTICATED", "Invalid or expired session token.")
-            user = session.user
-            if user.account_status != "ACTIVE":
-                raise AppError(403, "ACCOUNT_DEACTIVATED", "This account has been deactivated.")
-            return Actor(
-                user_id=user.user_id,
-                display_name=user.display_name,
-                role=user.role,
-                scope_id=user.scope_id or None,
-                is_demo=(user.auth_provider == "local-demo"),
-            )
-
     if settings.FROSTLINK_AUTH_MODE == "cognito":
         # Trusted claims forwarded exclusively by API Gateway HTTP API JWT authorizer via lambda_handler.
         sub = headers.get("x-cognito-sub", "").strip()
@@ -120,6 +99,27 @@ def resolve_actor(headers: dict[str, str]) -> Actor:
             scope_id=scope_id,
             is_demo=False,
         )
+
+    # 1. Check opaque backend session token (Authorization: Bearer <token>) in local demo mode
+    auth_header = headers.get("authorization", "").strip()
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+        if token:
+            from .models import AuthSession
+
+            session = AuthSession.objects.select_related("user").filter(token=token).first()
+            if not session:
+                raise AppError(401, "UNAUTHENTICATED", "Invalid or expired session token.")
+            user = session.user
+            if user.account_status != "ACTIVE":
+                raise AppError(403, "ACCOUNT_DEACTIVATED", "This account has been deactivated.")
+            return Actor(
+                user_id=user.user_id,
+                display_name=user.display_name,
+                role=user.role,
+                scope_id=user.scope_id or None,
+                is_demo=(user.auth_provider == "local-demo"),
+            )
 
     raw_key = headers.get("x-demo-actor", "").strip()
     if not raw_key:

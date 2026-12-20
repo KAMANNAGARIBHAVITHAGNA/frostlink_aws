@@ -15,6 +15,12 @@ import {
   Warehouse,
 } from 'lucide-react';
 import { api, ApiError, SESSION_STORAGE_KEY } from '../../lib/api';
+import {
+  cognitoConfirmSignUp,
+  cognitoResendCode,
+  cognitoSignUp,
+  isCognitoConfigured,
+} from '../../lib/cognito';
 
 type SignupRole = 'VOLUNTEER' | 'COLLECTION_COORDINATOR' | 'SHELTER_COORDINATOR';
 
@@ -56,6 +62,10 @@ export default function SignupPage() {
   const [scopeId, setScopeId] = useState('pt-central');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [verifyStep, setVerifyStep] = useState(false);
+  const [verifyCode, setVerifyCode] = useState('');
+  const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
+  const useCognito = isCognitoConfigured();
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.localStorage.getItem(SESSION_STORAGE_KEY)) {
@@ -81,6 +91,22 @@ export default function SignupPage() {
     setError(null);
     setBusy(true);
     try {
+      if (useCognito) {
+        const res = await cognitoSignUp({
+          email: email.trim(),
+          password,
+          fullName: fullName.trim(),
+          phone: phone.trim() || undefined,
+        });
+        if (res.userConfirmed) {
+          router.push('/login');
+        } else {
+          setVerifyStep(true);
+          setVerifyNotice(`We sent a 6-digit verification code to ${email.trim()}.`);
+        }
+        return;
+      }
+
       const res = await api.signup({
         fullName: fullName.trim(),
         email: email.trim(),
@@ -97,9 +123,37 @@ export default function SignupPage() {
       window.localStorage.setItem(SESSION_STORAGE_KEY, res.data.token);
       router.push('/console');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to create account.');
+      setError(
+        err instanceof ApiError || err instanceof Error
+          ? err.message
+          : 'Unable to create account.',
+      );
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleConfirmCode(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      await cognitoConfirmSignUp(email.trim(), verifyCode);
+      router.push('/login');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Invalid verification code.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResendCode() {
+    setError(null);
+    try {
+      await cognitoResendCode(email.trim());
+      setVerifyNotice(`A new verification code was sent to ${email.trim()}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not resend code.');
     }
   }
 
@@ -137,8 +191,54 @@ export default function SignupPage() {
             </div>
           )}
 
+          {verifyStep ? (
+            <form onSubmit={handleConfirmCode} className="mt-7 space-y-5">
+              {verifyNotice && (
+                <div className="rounded-2xl border border-[#C9D6C3] bg-[#F6F8F3] p-3.5 text-sm text-[#2F4534]">
+                  {verifyNotice}
+                </div>
+              )}
+              <div>
+                <label htmlFor="su-code" className="mb-1.5 block text-xs font-medium text-[#2F4534]">
+                  6-digit email verification code
+                </label>
+                <input
+                  id="su-code"
+                  required
+                  inputMode="numeric"
+                  value={verifyCode}
+                  onChange={(e) => setVerifyCode(e.target.value)}
+                  placeholder="123456"
+                  className="min-h-[46px] w-full rounded-full border border-[#C9D6C3] bg-white px-4 text-sm text-[#2F4534] sm:max-w-sm"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-[#2F4534] px-6 text-sm font-semibold text-[#F9F2E9] transition-colors hover:bg-[#3E5A44] disabled:opacity-50"
+                >
+                  {busy ? 'Verifying...' : 'Verify email & continue'}
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResendCode}
+                  className="text-sm font-medium text-[#5E755F] underline underline-offset-4 hover:text-[#2F4534]"
+                >
+                  Resend code
+                </button>
+              </div>
+            </form>
+          ) : (
           <form onSubmit={handleSubmit} className="mt-7 space-y-6">
-            {/* Role selection cards */}
+            {/* Role selection cards (demo mode only — Cognito enforces role server-side) */}
+            {useCognito ? (
+              <div className="rounded-2xl border border-[#DCE5D7] bg-[#F6F8F3] p-4 text-xs text-[#2F4534]">
+                New accounts are created as <strong>Volunteer</strong> by default. Coordinator and
+                Admin roles are assigned server-side by an administrator in Amazon Cognito.
+              </div>
+            ) : (
             <div>
               <div className="mb-2.5 text-xs font-semibold text-[#2F4534]">Select your role</div>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -179,6 +279,7 @@ export default function SignupPage() {
                 })}
               </div>
             </div>
+            )}
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
@@ -329,7 +430,7 @@ export default function SignupPage() {
               </ul>
             </div>
 
-            {(role === 'COLLECTION_COORDINATOR' || role === 'SHELTER_COORDINATOR') && (
+            {!useCognito && (role === 'COLLECTION_COORDINATOR' || role === 'SHELTER_COORDINATOR') && (
               <div>
                 <label htmlFor="su-scope" className="mb-1.5 block text-xs font-medium text-[#2F4534]">
                   {role === 'COLLECTION_COORDINATOR'
@@ -368,6 +469,7 @@ export default function SignupPage() {
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </button>
           </form>
+          )}
         </div>
       </div>
     </div>

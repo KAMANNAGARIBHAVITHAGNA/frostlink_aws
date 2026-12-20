@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiError, SESSION_STORAGE_KEY } from './lib/api';
+import { cognitoSignOut, isCognitoConfigured } from './lib/cognito';
 import { ROLE_LABELS } from './lib/format';
 import { ActionSuccessLottie, type ReliefStage } from './components/ActionSuccessLottie';
 import type {
@@ -131,10 +132,17 @@ export function App() {
         setReservations(res.data.reservations);
         setEvents(aud.data.events);
       } catch (err) {
+        if (err instanceof ApiError && err.statusCode === 401 && isCognitoConfigured()) {
+          if (typeof window !== 'undefined') {
+            window.localStorage.removeItem(SESSION_STORAGE_KEY);
+            window.location.href = '/login';
+          }
+          return;
+        }
         const msg =
           err instanceof ApiError
             ? err.message
-            : 'Unable to reach FrostLink Django API. Ensure `manage.py runserver 8000` is running.';
+            : 'Unable to reach FrostLink API.';
         setLoadError(msg);
       } finally {
         setLoading(false);
@@ -147,6 +155,16 @@ export function App() {
     const token =
       typeof window !== 'undefined' ? window.localStorage.getItem(SESSION_STORAGE_KEY) : null;
     setHasSession(Boolean(token));
+
+    if (isCognitoConfigured()) {
+      if (!token) {
+        window.location.replace('/login');
+        return;
+      }
+      loadAll('');
+      return;
+    }
+
     api
       .getDemoActors()
       .then((res) => {
@@ -168,7 +186,11 @@ export function App() {
 
   const handleLogout = async () => {
     try {
-      await api.logout();
+      if (isCognitoConfigured()) {
+        cognitoSignOut();
+      } else {
+        await api.logout();
+      }
     } catch {
       // Clear local session regardless
     }
