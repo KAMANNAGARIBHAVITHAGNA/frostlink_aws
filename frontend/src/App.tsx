@@ -44,16 +44,51 @@ import { SettingsView } from './views/SettingsView';
 import { ShelterRequestsView } from './views/ShelterRequestsView';
 import { VolunteerExploreView } from './views/VolunteerExploreView';
 
-const NAV_ITEMS: Array<{ id: NavTab; label: string; Icon: typeof LayoutDashboard }> = [
-  { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
-  { id: 'explore', label: 'Explore Needs', Icon: Compass },
-  { id: 'pickups', label: 'My Pickups', Icon: BookmarkCheck },
-  { id: 'inventory', label: 'Inventory', Icon: Warehouse },
-  { id: 'requests', label: 'Shelter Requests', Icon: Package },
-  { id: 'audit', label: 'Audit Trail', Icon: Activity },
-  { id: 'concurrency', label: 'Concurrency Lab', Icon: FlaskConical },
-  { id: 'profile', label: 'Profile', Icon: UserCircle },
-  { id: 'settings', label: 'Settings', Icon: Settings },
+const NAV_ITEMS: Array<{
+  id: NavTab;
+  label: string;
+  Icon: typeof LayoutDashboard;
+  roles: Array<'VOLUNTEER' | 'COLLECTION_COORDINATOR' | 'SHELTER_COORDINATOR' | 'ADMIN'>;
+}> = [
+  {
+    id: 'overview',
+    label: 'Overview',
+    Icon: LayoutDashboard,
+    roles: ['VOLUNTEER', 'COLLECTION_COORDINATOR', 'SHELTER_COORDINATOR', 'ADMIN'],
+  },
+  { id: 'explore', label: 'Explore Needs', Icon: Compass, roles: ['VOLUNTEER', 'ADMIN'] },
+  { id: 'pickups', label: 'My Pickups', Icon: BookmarkCheck, roles: ['VOLUNTEER', 'ADMIN'] },
+  {
+    id: 'inventory',
+    label: 'Inventory',
+    Icon: Warehouse,
+    roles: ['COLLECTION_COORDINATOR', 'ADMIN'],
+  },
+  {
+    id: 'requests',
+    label: 'Shelter Requests',
+    Icon: Package,
+    roles: ['SHELTER_COORDINATOR', 'ADMIN'],
+  },
+  {
+    id: 'audit',
+    label: 'Audit Trail',
+    Icon: Activity,
+    roles: ['VOLUNTEER', 'COLLECTION_COORDINATOR', 'SHELTER_COORDINATOR', 'ADMIN'],
+  },
+  { id: 'concurrency', label: 'Concurrency Lab', Icon: FlaskConical, roles: ['VOLUNTEER', 'ADMIN'] },
+  {
+    id: 'profile',
+    label: 'Profile',
+    Icon: UserCircle,
+    roles: ['VOLUNTEER', 'COLLECTION_COORDINATOR', 'SHELTER_COORDINATOR', 'ADMIN'],
+  },
+  {
+    id: 'settings',
+    label: 'Settings',
+    Icon: Settings,
+    roles: ['VOLUNTEER', 'COLLECTION_COORDINATOR', 'SHELTER_COORDINATOR', 'ADMIN'],
+  },
 ];
 
 export function App() {
@@ -96,6 +131,16 @@ export function App() {
           isDemo: profile.isDemo,
         }
       : null);
+
+  const visibleNavItems = activeActor
+    ? NAV_ITEMS.filter((item) => item.roles.includes(activeActor.role))
+    : NAV_ITEMS.filter((item) => item.id === 'overview');
+
+  useEffect(() => {
+    if (activeActor && !visibleNavItems.some((item) => item.id === tab)) {
+      setTab('overview');
+    }
+  }, [activeActor, tab, visibleNavItems]);
 
   const showToast = useCallback(
     (msg: string, tone: 'success' | 'error' = 'success', stage?: ReliefStage) => {
@@ -261,7 +306,7 @@ export function App() {
         </div>
 
         <nav className="flex-1 space-y-1 p-3" aria-label="Main navigation">
-          {NAV_ITEMS.map(({ id, label, Icon }) => {
+          {visibleNavItems.map(({ id, label, Icon }) => {
             const active = tab === id;
             return (
               <button
@@ -324,7 +369,7 @@ export function App() {
               </button>
             </div>
             <nav className="flex-1 space-y-1 p-3">
-              {NAV_ITEMS.map(({ id, label, Icon }) => (
+              {visibleNavItems.map(({ id, label, Icon }) => (
                 <button
                   key={id}
                   type="button"
@@ -517,15 +562,9 @@ export function App() {
           className="fixed bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-full border border-[#D4DFCE] bg-white/92 p-1.5 shadow-[0_14px_40px_-14px_rgba(29,50,34,0.28)] backdrop-blur-md lg:hidden"
           aria-label="Mobile navigation"
         >
-          {(
-            [
-              { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
-              { id: 'explore', label: 'Explore', Icon: Compass },
-              { id: 'pickups', label: 'Pickups', Icon: BookmarkCheck },
-              { id: 'concurrency', label: 'Lab', Icon: FlaskConical },
-            ] as const
-          ).map(({ id, label, Icon }) => {
+          {visibleNavItems.slice(0, 4).map(({ id, label, Icon }) => {
             const active = tab === id;
+            const shortLabel = label.split(' ')[0];
             return (
               <button
                 key={id}
@@ -538,7 +577,7 @@ export function App() {
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{label}</span>
+                <span>{shortLabel}</span>
               </button>
             );
           })}

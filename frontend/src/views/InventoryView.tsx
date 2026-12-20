@@ -14,7 +14,16 @@ interface Props {
 
 export function InventoryView({ actor, points, inventory, onRefresh, onToast }: Props) {
   const canEdit = actor.role === 'COLLECTION_COORDINATOR' || actor.role === 'ADMIN';
-  const [selectedPointId, setSelectedPointId] = useState(points[0]?.pointId ?? 'pt-central');
+  const availablePoints =
+    actor.role === 'COLLECTION_COORDINATOR' && actor.scopeId
+      ? points.filter((p) => p.pointId === actor.scopeId)
+      : points;
+  const [selectedPointId, setSelectedPointId] = useState(
+    (actor.role === 'COLLECTION_COORDINATOR' && actor.scopeId) ||
+      availablePoints[0]?.pointId ||
+      points[0]?.pointId ||
+      'pt-central',
+  );
   const [itemType, setItemType] = useState<ItemType>('BLANKET');
   const [movementType, setMovementType] = useState<'DONATION_ADDED' | 'ADJUSTMENT' | 'QUARANTINE'>(
     'DONATION_ADDED',
@@ -178,7 +187,7 @@ export function InventoryView({ actor, points, inventory, onRefresh, onToast }: 
                 onChange={(e) => setSelectedPointId(e.target.value)}
                 className="min-h-[44px] w-full rounded-lg border border-[#D9E2DC] bg-white px-3 text-sm"
               >
-                {points.map((p) => (
+                {availablePoints.map((p) => (
                   <option key={p.pointId} value={p.pointId}>
                     {p.name}
                   </option>

@@ -15,10 +15,19 @@ interface Props {
 
 export function ShelterRequestsView({ actor, shelters, requests, onRefresh, onToast }: Props) {
   const canEdit = actor.role === 'SHELTER_COORDINATOR' || actor.role === 'ADMIN';
+  const availableShelters =
+    actor.role === 'SHELTER_COORDINATOR' && actor.scopeId
+      ? shelters.filter((s) => s.shelterId === actor.scopeId)
+      : shelters;
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'FULFILLED' | 'CLOSED'>('ALL');
   const [showCreate, setShowCreate] = useState(false);
 
-  const [shelterId, setShelterId] = useState(shelters[0]?.shelterId ?? 'sh-north');
+  const [shelterId, setShelterId] = useState(
+    (actor.role === 'SHELTER_COORDINATOR' && actor.scopeId) ||
+      availableShelters[0]?.shelterId ||
+      shelters[0]?.shelterId ||
+      'sh-north',
+  );
   const [itemType, setItemType] = useState<ItemType>('BLANKET');
   const [requested, setRequested] = useState('10');
   const [priority, setPriority] = useState<Priority>('HIGH');
@@ -120,7 +129,7 @@ export function ShelterRequestsView({ actor, shelters, requests, onRefresh, onTo
                 onChange={(e) => setShelterId(e.target.value)}
                 className="min-h-[44px] w-full rounded-full border border-[#C9D6C3] bg-white px-4 text-sm text-[#2F4534]"
               >
-                {shelters.map((s) => (
+                {availableShelters.map((s) => (
                   <option key={s.shelterId} value={s.shelterId}>
                     {s.name}
                   </option>
