@@ -109,16 +109,16 @@ export function ShelterRequestsView({ actor, shelters, requests, onRefresh, onTo
       {showCreate && canEdit && (
         <form
           onSubmit={handleCreate}
-          className="space-y-4 rounded-[10px] border border-[#D9E2DC] bg-white p-4"
+          className="space-y-4 rounded-[22px] border border-[#D4DFCE] bg-white p-5"
         >
-          <h2 className="text-[15px] font-semibold text-[#17283B]">Publish shelter need</h2>
+          <h2 className="text-base font-semibold text-[#2F4534]">Publish shelter need</h2>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <div>
-              <label className="mb-1 block text-xs font-medium text-[#4C5D67]">Shelter</label>
+              <label className="mb-1.5 block text-xs font-medium text-[#5E755F]">Shelter</label>
               <select
                 value={shelterId}
                 onChange={(e) => setShelterId(e.target.value)}
-                className="min-h-[44px] w-full rounded-lg border border-[#D9E2DC] bg-white px-3 text-sm"
+                className="min-h-[44px] w-full rounded-full border border-[#C9D6C3] bg-white px-4 text-sm text-[#2F4534]"
               >
                 {shelters.map((s) => (
                   <option key={s.shelterId} value={s.shelterId}>
@@ -128,11 +128,11 @@ export function ShelterRequestsView({ actor, shelters, requests, onRefresh, onTo
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-[#4C5D67]">Item</label>
+              <label className="mb-1.5 block text-xs font-medium text-[#5E755F]">Item</label>
               <select
                 value={itemType}
                 onChange={(e) => setItemType(e.target.value as ItemType)}
-                className="min-h-[44px] w-full rounded-lg border border-[#D9E2DC] bg-white px-3 text-sm"
+                className="min-h-[44px] w-full rounded-full border border-[#C9D6C3] bg-white px-4 text-sm text-[#2F4534]"
               >
                 {(Object.keys(ITEM_LABELS) as ItemType[]).map((k) => (
                   <option key={k} value={k}>
@@ -142,7 +142,7 @@ export function ShelterRequestsView({ actor, shelters, requests, onRefresh, onTo
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-[#4C5D67]">Quantity</label>
+              <label className="mb-1.5 block text-xs font-medium text-[#5E755F]">Quantity</label>
               <input
                 type="number"
                 min={1}
@@ -150,15 +150,15 @@ export function ShelterRequestsView({ actor, shelters, requests, onRefresh, onTo
                 required
                 value={requested}
                 onChange={(e) => setRequested(e.target.value)}
-                className="min-h-[44px] w-full rounded-lg border border-[#D9E2DC] px-3 text-sm tabular-nums"
+                className="min-h-[44px] w-full rounded-full border border-[#C9D6C3] bg-white px-4 text-sm text-[#2F4534] tabular-nums"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-[#4C5D67]">Priority</label>
+              <label className="mb-1.5 block text-xs font-medium text-[#5E755F]">Priority</label>
               <select
                 value={priority}
                 onChange={(e) => setPriority(e.target.value as Priority)}
-                className="min-h-[44px] w-full rounded-lg border border-[#D9E2DC] bg-white px-3 text-sm"
+                className="min-h-[44px] w-full rounded-full border border-[#C9D6C3] bg-white px-4 text-sm text-[#2F4534]"
               >
                 <option value="CRITICAL">Critical</option>
                 <option value="HIGH">High</option>
@@ -166,13 +166,13 @@ export function ShelterRequestsView({ actor, shelters, requests, onRefresh, onTo
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-[#4C5D67]">Due date</label>
+              <label className="mb-1.5 block text-xs font-medium text-[#5E755F]">Due date</label>
               <input
                 type="date"
                 required
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
-                className="min-h-[44px] w-full rounded-lg border border-[#D9E2DC] px-3 text-sm"
+                className="min-h-[44px] w-full rounded-full border border-[#C9D6C3] bg-white px-4 text-sm text-[#2F4534]"
               />
             </div>
           </div>
@@ -181,20 +181,20 @@ export function ShelterRequestsView({ actor, shelters, requests, onRefresh, onTo
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Intake details or sizing preferences (optional)"
-              className="min-h-[44px] flex-1 rounded-lg border border-[#D9E2DC] px-3 text-sm"
+              className="min-h-[44px] flex-1 rounded-full border border-[#C9D6C3] bg-white px-4 text-sm text-[#2F4534]"
             />
             <div className="flex gap-2">
               <button
                 type="submit"
                 disabled={saving}
-                className="min-h-[44px] rounded-lg bg-[#1F4E5F] px-5 text-sm font-medium text-white hover:bg-[#163A47] disabled:opacity-60"
+                className="min-h-[44px] rounded-full bg-[#2F4534] px-6 text-sm font-medium text-[#F9F2E9] transition-colors hover:bg-[#3E5A44] disabled:opacity-60"
               >
-                Publish
+                {saving ? 'Publishing...' : 'Publish'}
               </button>
               <button
                 type="button"
                 onClick={() => setShowCreate(false)}
-                className="min-h-[44px] rounded-lg border border-[#D9E2DC] px-4 text-sm text-[#4C5D67]"
+                className="min-h-[44px] rounded-full border border-[#C9D6C3] bg-white px-5 text-sm font-medium text-[#2F4534] transition-colors hover:bg-[#E8EFE4]"
               >
                 Cancel
               </button>
