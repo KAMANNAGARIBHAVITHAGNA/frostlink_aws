@@ -76,6 +76,9 @@ export function ShelterRequestsView({ actor, shelters, requests, onRefresh, onTo
       await onRefresh();
       onToast(`Request ${req.requestId} updated.`);
     } catch (err) {
+      if (err instanceof ApiError && (err.statusCode === 409 || err.refreshRequired)) {
+        await onRefresh();
+      }
       onToast(err instanceof ApiError ? err.message : 'Update failed.', 'error');
     } finally {
       setSaving(false);
