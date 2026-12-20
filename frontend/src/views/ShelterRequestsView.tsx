@@ -35,7 +35,17 @@ export function ShelterRequestsView({ actor, shelters, requests, onRefresh, onTo
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const filtered = requests.filter((r) => statusFilter === 'ALL' || r.status === statusFilter);
+  const counts = {
+    ALL: requests.filter((r) => r.status === 'OPEN').length,
+    OPEN: requests.filter((r) => r.status === 'OPEN').length,
+    FULFILLED: requests.filter((r) => r.status === 'FULFILLED').length,
+    CLOSED: requests.filter((r) => r.status === 'CLOSED').length,
+  };
+
+  const filtered = requests.filter((r) => {
+    if (statusFilter === 'ALL') return r.status !== 'FULFILLED' && r.status !== 'CLOSED';
+    return r.status === statusFilter;
+  });
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault();
@@ -228,12 +238,30 @@ export function ShelterRequestsView({ actor, shelters, requests, onRefresh, onTo
                 : 'border-[#D4DFCE] bg-white text-[#5E755F] hover:bg-[#E8EFE4] hover:text-[#2F4534]'
             }`}
           >
-            {st === 'ALL' ? 'All requests' : st[0] + st.slice(1).toLowerCase()}
+            {st === 'ALL' ? 'Active requests' : st[0] + st.slice(1).toLowerCase()} ({counts[st]})
           </button>
         ))}
       </div>
 
       {/* Request cards */}
+      {filtered.length === 0 ? (
+        <div className="rounded-[22px] border border-dashed border-[#C9D6C3] bg-white/70 p-8 text-center">
+          <div className="text-sm font-semibold text-[#2F4534]">
+            {statusFilter === 'FULFILLED'
+              ? 'No fulfilled requests yet'
+              : statusFilter === 'CLOSED'
+                ? 'No closed requests'
+                : 'No active shelter requests'}
+          </div>
+          <p className="mt-1 text-xs text-[#5E755F]">
+            {statusFilter === 'FULFILLED'
+              ? 'Requests move here automatically once 100% of requested units are marked Delivered. Reserved units stay Open until delivered.'
+              : statusFilter === 'CLOSED'
+                ? 'Closed requests that are not yet fully delivered will appear here and can be reopened.'
+                : 'Publish a new shelter request or reopen a closed unfulfilled request.'}
+          </p>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {filtered.map((req) => {
           const pct = Math.min(100, Math.round(((req.fulfilled + req.reservedIncoming) / req.requested) * 100));
@@ -278,12 +306,12 @@ export function ShelterRequestsView({ actor, shelters, requests, onRefresh, onTo
                 <span className="font-mono-code">
                   Due {req.dueDate} · v{req.version}
                 </span>
-                {canEdit && req.status !== 'FULFILLED' && (
+                {canEdit && req.status !== 'FULFILLED' && req.fulfilled < req.requested && (
                   <button
                     type="button"
                     disabled={saving}
                     onClick={() => handleClose(req)}
-                    className="min-h-[34px] rounded-md border border-[#D9E2DC] px-2.5 font-medium text-[#17283B] hover:bg-[#EEF2EF]"
+                    className="min-h-[34px] rounded-full border border-[#C9D6C3] px-3.5 font-medium text-[#2F4534] hover:bg-[#E8EFE4]"
                   >
                     {req.status === 'OPEN' ? 'Close request' : 'Reopen'}
                   </button>
@@ -293,6 +321,7 @@ export function ShelterRequestsView({ actor, shelters, requests, onRefresh, onTo
           );
         })}
       </div>
+      )}
     </div>
   );
 }
