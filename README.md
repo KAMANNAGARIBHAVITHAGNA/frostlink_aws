@@ -166,8 +166,3 @@ bun run build
 - Frontend is hosted on **Vercel**; authentication, API, compute, persistence, and logging run on **AWS (`ap-south-1`)**.
 - Notification preference toggles persist in DynamoDB; outbound SNS/SES email sending is deferred as optional per PRD FR-10.
 - The 50-request simultaneous reservation benchmark is verified in the Django test suite (`manage.py test core`); direct unauthenticated bursts against API Gateway are intentionally blocked by Cognito JWT auth and throttling (`20 req/s`).
-
-## AI Tools & Credits
-
-- Built with assistance from **Google Antigravity** (AI coding agent) during the WeMakeDevs × AWS Winter Hacks window.
-- Open-source libraries and licences are credited in [docs/third-party-credits.md](docs/third-party-credits.md).
