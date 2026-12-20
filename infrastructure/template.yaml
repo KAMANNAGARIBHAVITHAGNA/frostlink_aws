@@ -177,7 +177,7 @@ Resources:
           DISABLE_DEMO_RESET: 'true'
           DJANGO_DEBUG: 'false'
           DJANGO_SECRET_KEY: !Ref DjangoSecretKey
-          DJANGO_ALLOWED_HOSTS: !Sub '${FrostLinkHttpApi}.execute-api.${AWS::Region}.amazonaws.com,localhost,127.0.0.1'
+          DJANGO_ALLOWED_HOSTS: !Sub '.execute-api.${AWS::Region}.amazonaws.com,localhost,127.0.0.1'
           ALLOWED_ORIGINS: !Ref AllowedOrigin
           RATE_LIMIT_ENABLED: 'true'
       # Least-privilege IAM: no dynamodb:Scan, no dynamodb:DeleteItem
