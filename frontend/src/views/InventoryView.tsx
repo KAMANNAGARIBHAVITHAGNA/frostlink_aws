@@ -117,40 +117,40 @@ export function InventoryView({ actor, points, inventory, onRefresh, onToast }: 
       {showNewPoint && canEdit && (
         <form
           onSubmit={handleCreatePoint}
-          className="grid grid-cols-1 gap-3 rounded-[10px] border border-[#D9E2DC] bg-white p-4 sm:grid-cols-3"
+          className="grid grid-cols-1 gap-3 rounded-[22px] border border-[#D4DFCE] bg-white p-5 sm:grid-cols-3"
         >
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#4C5D67]">Point name</label>
+            <label className="mb-1.5 block text-xs font-medium text-[#5E755F]">Point name</label>
             <input
               required
               value={newPointName}
               onChange={(e) => setNewPointName(e.target.value)}
               placeholder="e.g. Westside Hub"
-              className="min-h-[44px] w-full rounded-lg border border-[#D9E2DC] px-3 text-sm"
+              className="min-h-[44px] w-full rounded-full border border-[#C9D6C3] bg-white px-4 text-sm text-[#2F4534]"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#4C5D67]">Address / area</label>
+            <label className="mb-1.5 block text-xs font-medium text-[#5E755F]">Address / area</label>
             <input
               required
               value={newPointAddr}
               onChange={(e) => setNewPointAddr(e.target.value)}
               placeholder="Street & sector"
-              className="min-h-[44px] w-full rounded-lg border border-[#D9E2DC] px-3 text-sm"
+              className="min-h-[44px] w-full rounded-full border border-[#C9D6C3] bg-white px-4 text-sm text-[#2F4534]"
             />
           </div>
           <div className="flex items-end gap-2">
             <button
               type="submit"
               disabled={saving}
-              className="min-h-[44px] flex-1 rounded-lg bg-[#1F4E5F] px-4 text-sm font-medium text-white hover:bg-[#163A47] disabled:opacity-60"
+              className="min-h-[44px] flex-1 rounded-full bg-[#2F4534] px-5 text-sm font-medium text-[#F9F2E9] transition-colors hover:bg-[#3E5A44] disabled:opacity-60"
             >
               Create
             </button>
             <button
               type="button"
               onClick={() => setShowNewPoint(false)}
-              className="min-h-[44px] rounded-lg border border-[#D9E2DC] px-3 text-sm text-[#4C5D67]"
+              className="min-h-[44px] rounded-full border border-[#C9D6C3] bg-white px-5 text-sm font-medium text-[#2F4534] transition-colors hover:bg-[#E8EFE4]"
             >
               Cancel
             </button>
@@ -243,7 +243,7 @@ export function InventoryView({ actor, points, inventory, onRefresh, onToast }: 
               <button
                 type="submit"
                 disabled={saving}
-                className="min-h-[44px] w-full rounded-lg bg-[#1F4E5F] px-4 text-sm font-medium text-white hover:bg-[#163A47] disabled:opacity-60"
+                className="min-h-[44px] w-full rounded-full bg-[#2F4534] px-5 text-sm font-medium text-[#F9F2E9] transition-colors hover:bg-[#3E5A44] disabled:opacity-60"
               >
                 {saving ? 'Committing...' : 'Record movement'}
               </button>

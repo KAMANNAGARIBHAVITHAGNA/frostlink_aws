@@ -95,23 +95,41 @@ def resolve_actor(headers: dict[str, str]) -> Actor:
         )
         scope_id = headers.get("x-cognito-scope", "").strip() or None
         email = headers.get("x-cognito-email", "").strip().lower()
-        # Use trusted backend UserProfile role/scope when provisioned (never frontend-supplied).
+        # Use trusted backend UserProfile role/scope (DynamoDB on AWS across all Lambda containers, SQLite locally).
         try:
-            from .models import UserProfile
+            if settings.FROSTLINK_DYNAMODB_TABLE:
+                from .dynamodb_adapter import get_user_store
 
-            existing = UserProfile.objects.filter(user_id=sub).first()
-            if existing:
-                if existing.account_status != "ACTIVE":
-                    raise AppError(403, "ACCOUNT_DEACTIVATED", "This account has been deactivated.")
-                return Actor(
-                    user_id=existing.user_id,
-                    display_name=existing.display_name or display_name,
-                    role=existing.role if existing.role in valid_roles else "VOLUNTEER",
-                    scope_id=existing.scope_id or None,
-                    is_demo=False,
-                    email=existing.email or email,
-                    email_verified=existing.email_verified or bool(email),
-                )
+                ddb_item = get_user_store(settings.FROSTLINK_DYNAMODB_TABLE).get_profile(sub)
+                if ddb_item:
+                    if str(ddb_item.get("accountStatus", "ACTIVE")).upper() != "ACTIVE":
+                        raise AppError(403, "ACCOUNT_DEACTIVATED", "This account has been deactivated.")
+                    ddb_role = str(ddb_item.get("role", "VOLUNTEER")).upper()
+                    return Actor(
+                        user_id=sub,
+                        display_name=str(ddb_item.get("displayName") or display_name),
+                        role=ddb_role if ddb_role in valid_roles else "VOLUNTEER",
+                        scope_id=str(ddb_item.get("scopeId") or "") or None,
+                        is_demo=False,
+                        email=str(ddb_item.get("email") or email),
+                        email_verified=bool(ddb_item.get("emailVerified", bool(email))),
+                    )
+            else:
+                from .models import UserProfile
+
+                existing = UserProfile.objects.filter(user_id=sub).first()
+                if existing:
+                    if existing.account_status != "ACTIVE":
+                        raise AppError(403, "ACCOUNT_DEACTIVATED", "This account has been deactivated.")
+                    return Actor(
+                        user_id=existing.user_id,
+                        display_name=existing.display_name or display_name,
+                        role=existing.role if existing.role in valid_roles else "VOLUNTEER",
+                        scope_id=existing.scope_id or None,
+                        is_demo=False,
+                        email=existing.email or email,
+                        email_verified=existing.email_verified or bool(email),
+                    )
         except AppError:
             raise
         except Exception:

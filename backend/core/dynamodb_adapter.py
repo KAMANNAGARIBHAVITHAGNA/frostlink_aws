@@ -149,3 +149,105 @@ class DynamoDbReservationAdapter:
             if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
                 return False, retry_after
             raise
+
+
+_USER_STORE_CACHE: dict[str, "DynamoDbUserStore"] = {}
+
+
+def get_user_store(table_name: str) -> "DynamoDbUserStore":
+    store = _USER_STORE_CACHE.get(table_name)
+    if store is None:
+        store = DynamoDbUserStore(table_name)
+        _USER_STORE_CACHE[table_name] = store
+    return store
+
+
+class DynamoDbUserStore:
+    """Shared cross-container UserProfile store in DynamoDB (PK=USER#<id>, SK=PROFILE)."""
+
+    def __init__(self, table_name: str):
+        self.table_name = table_name
+        self.table = boto3.resource("dynamodb").Table(table_name)
+
+    def get_profile(self, user_id: str) -> dict[str, Any] | None:
+        resp = self.table.get_item(
+            Key={"PK": f"USER#{user_id}", "SK": "PROFILE"},
+            ConsistentRead=True,
+        )
+        return resp.get("Item")
+
+    def put_profile_if_absent(self, item: dict[str, Any]) -> dict[str, Any]:
+        payload = {
+            "PK": f"USER#{item['userId']}",
+            "SK": "PROFILE",
+            **item,
+        }
+        try:
+            self.table.put_item(
+                Item=payload,
+                ConditionExpression="attribute_not_exists(PK)",
+            )
+            return payload
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                existing = self.get_profile(item["userId"])
+                if existing:
+                    return existing
+            raise
+
+    def complete_onboarding(
+        self,
+        *,
+        user_id: str,
+        role: str,
+        scope_id: str,
+        notification_prefs: dict[str, bool],
+        now_iso: str,
+    ) -> dict[str, Any]:
+        try:
+            resp = self.table.update_item(
+                Key={"PK": f"USER#{user_id}", "SK": "PROFILE"},
+                UpdateExpression=(
+                    "SET #r = :role, scopeId = :scope, notificationPrefs = :prefs, "
+                    "onboardedAt = :now, updatedAt = :now"
+                ),
+                ConditionExpression="attribute_not_exists(onboardedAt)",
+                ExpressionAttributeNames={"#r": "role"},
+                ExpressionAttributeValues={
+                    ":role": role,
+                    ":scope": scope_id,
+                    ":prefs": notification_prefs,
+                    ":now": now_iso,
+                },
+                ReturnValues="ALL_NEW",
+            )
+            return resp["Attributes"]
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                raise RuntimeError("ALREADY_ONBOARDED") from exc
+            raise
+
+    def update_fields(
+        self,
+        *,
+        user_id: str,
+        fields: dict[str, Any],
+        now_iso: str,
+    ) -> dict[str, Any]:
+        expr_parts = ["updatedAt = :now"]
+        names: dict[str, str] = {}
+        values: dict[str, Any] = {":now": now_iso}
+        for idx, (key, val) in enumerate(fields.items()):
+            nk = f"#k{idx}"
+            vk = f":v{idx}"
+            names[nk] = key
+            values[vk] = val
+            expr_parts.append(f"{nk} = {vk}")
+        resp = self.table.update_item(
+            Key={"PK": f"USER#{user_id}", "SK": "PROFILE"},
+            UpdateExpression="SET " + ", ".join(expr_parts),
+            ExpressionAttributeNames=names,
+            ExpressionAttributeValues=values,
+            ReturnValues="ALL_NEW",
+        )
+        return resp["Attributes"]

@@ -1,12 +1,66 @@
 import re
 import secrets
 import uuid
+from datetime import datetime, timezone
 
+from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.db import transaction
 
 from .auth import Actor, AppError, require_role
 from .models import AuditEvent, AuthSession, UserProfile
+
+
+def _permissions_for_role(role: str) -> list[str]:
+    if role == "ADMIN":
+        return [
+            "Manage all collection points and inventory",
+            "Manage all shelter requests and reservations",
+            "View all audit records across organisations",
+            "Manage users, roles, and operational scopes",
+        ]
+    if role == "COLLECTION_COORDINATOR":
+        return [
+            "Manage assigned collection point inventory",
+            "Record donations, adjustments, and quarantine",
+            "Cancel unpicked reservations at assigned hub",
+            "View scoped audit records",
+        ]
+    if role == "SHELTER_COORDINATOR":
+        return [
+            "Create and update assigned shelter requests",
+            "Acknowledge completed deliveries",
+            "View scoped audit records",
+        ]
+    return [
+        "Browse open shelter requests and usable stock",
+        "Create reservations and manage own pickups",
+        "Mark own pickups picked up or delivered",
+        "Cancel own unpicked reservations",
+        "View own audit records",
+    ]
+
+
+def _ddb_to_safe_dict(item: dict) -> dict:
+    role = str(item.get("role", "VOLUNTEER")).upper()
+    return {
+        "userId": str(item.get("userId", "")),
+        "email": str(item.get("email", "")),
+        "emailVerified": bool(item.get("emailVerified", False)),
+        "fullName": str(item.get("fullName", "")),
+        "displayName": str(item.get("displayName", "")),
+        "phone": str(item.get("phone", "")),
+        "role": role,
+        "organisation": str(item.get("organisation", "FrostLink Relief Network")),
+        "scopeId": str(item.get("scopeId", "")),
+        "accountStatus": str(item.get("accountStatus", "ACTIVE")),
+        "authProvider": str(item.get("authProvider", "cognito")),
+        "notificationPrefs": dict(item.get("notificationPrefs") or default_notifications_for_role(role)),
+        "permissions": _permissions_for_role(role),
+        "createdAt": str(item.get("createdAt", "")),
+        "updatedAt": str(item.get("updatedAt", "")),
+        "isDemo": False,
+    }
 
 SELF_REGISTER_ROLES = {"VOLUNTEER", "COLLECTION_COORDINATOR", "SHELTER_COORDINATOR"}
 ALL_ROLES = {"VOLUNTEER", "COLLECTION_COORDINATOR", "SHELTER_COORDINATOR", "ADMIN"}
@@ -162,6 +216,37 @@ def logout_session(headers: dict[str, str]) -> None:
 
 
 def get_profile_for_actor(actor: Actor) -> dict:
+    # In AWS mode (DynamoDB configured), store Cognito profiles in shared DynamoDB table
+    # so every warm/cold Lambda container enforces the exact same role & scope.
+    if not actor.is_demo and settings.FROSTLINK_DYNAMODB_TABLE:
+        from .dynamodb_adapter import get_user_store
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        store = get_user_store(settings.FROSTLINK_DYNAMODB_TABLE)
+        existing = store.get_profile(actor.user_id)
+        if existing:
+            return _ddb_to_safe_dict(existing)
+        email = actor.email or f"{actor.user_id[:16]}@cognito.frostlink.local"
+        created = store.put_profile_if_absent(
+            {
+                "userId": actor.user_id,
+                "email": email,
+                "emailVerified": actor.email_verified,
+                "fullName": actor.display_name,
+                "displayName": actor.display_name,
+                "phone": "",
+                "role": actor.role if actor.role in ALL_ROLES else "VOLUNTEER",
+                "organisation": "FrostLink Relief Network",
+                "scopeId": actor.scope_id or "",
+                "accountStatus": "ACTIVE",
+                "authProvider": "cognito",
+                "notificationPrefs": default_notifications_for_role(actor.role),
+                "createdAt": now_iso,
+                "updatedAt": now_iso,
+            }
+        )
+        return _ddb_to_safe_dict(created)
+
     user = UserProfile.objects.filter(user_id=actor.user_id).first()
     if user:
         return user.to_safe_dict()
@@ -220,6 +305,34 @@ def update_own_profile(actor: Actor, payload: dict, correlation_id: str) -> dict
             f"You cannot modify admin-controlled field(s): {', '.join(sorted(attempted))}.",
         )
 
+    if not actor.is_demo and settings.FROSTLINK_DYNAMODB_TABLE:
+        from .dynamodb_adapter import get_user_store
+
+        fields: dict = {}
+        if "fullName" in payload:
+            full_name = str(payload["fullName"] or "").strip()
+            if not full_name or len(full_name) > 120:
+                raise AppError(400, "INVALID_NAME", "Full name must be 1–120 characters.")
+            fields["fullName"] = full_name
+        if "displayName" in payload:
+            display_name = str(payload["displayName"] or "").strip()
+            if not display_name or len(display_name) > 80:
+                raise AppError(400, "INVALID_NAME", "Display name must be 1–80 characters.")
+            fields["displayName"] = display_name
+        if "phone" in payload:
+            phone = str(payload["phone"] or "").strip()
+            if phone and not PHONE_RE.match(phone):
+                raise AppError(400, "INVALID_PHONE", "Phone number format is invalid.")
+            fields["phone"] = phone
+        get_profile_for_actor(actor)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        updated = get_user_store(settings.FROSTLINK_DYNAMODB_TABLE).update_fields(
+            user_id=actor.user_id,
+            fields=fields,
+            now_iso=now_iso,
+        )
+        return _ddb_to_safe_dict(updated)
+
     user = UserProfile.objects.filter(user_id=actor.user_id).first()
     if not user:
         raise AppError(404, "USER_NOT_FOUND", "User profile record not found.")
@@ -271,6 +384,42 @@ def complete_onboarding(actor: Actor, payload: dict, correlation_id: str) -> dic
 
     # Ensure profile exists first
     get_profile_for_actor(actor)
+
+    if not actor.is_demo and settings.FROSTLINK_DYNAMODB_TABLE:
+        from .dynamodb_adapter import get_user_store
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        store = get_user_store(settings.FROSTLINK_DYNAMODB_TABLE)
+        try:
+            updated = store.complete_onboarding(
+                user_id=actor.user_id,
+                role=role,
+                scope_id=scope_id,
+                notification_prefs=default_notifications_for_role(role),
+                now_iso=now_iso,
+            )
+        except RuntimeError as exc:
+            if str(exc) == "ALREADY_ONBOARDED":
+                raise AppError(
+                    403,
+                    "ALREADY_ONBOARDED",
+                    "Initial role selection has already been completed. Contact an administrator to change roles.",
+                ) from exc
+            raise
+        AuditEvent.objects.create(
+            event_id=f"evt-{uuid.uuid4().hex[:10]}",
+            target_entity_type="USER",
+            target_entity_id=actor.user_id,
+            action="USER_ROLE_ONBOARDED",
+            actor_id=actor.user_id,
+            actor_name=str(updated.get("displayName") or actor.display_name),
+            actor_role=role,
+            new_state=f"{role}/{scope_id}",
+            correlation_id=correlation_id,
+            reason=f"Initial role selected during signup: {role}",
+        )
+        return _ddb_to_safe_dict(updated)
+
     user = UserProfile.objects.filter(user_id=actor.user_id).first()
     if not user:
         raise AppError(404, "USER_NOT_FOUND", "User profile record not found.")
@@ -310,6 +459,23 @@ def complete_onboarding(actor: Actor, payload: dict, correlation_id: str) -> dic
 
 
 def update_own_notifications(actor: Actor, payload: dict, correlation_id: str) -> dict:
+    if not actor.is_demo and settings.FROSTLINK_DYNAMODB_TABLE:
+        from .dynamodb_adapter import get_user_store
+
+        profile = get_profile_for_actor(actor)
+        allowed = set(default_notifications_for_role(profile["role"]).keys())
+        prefs = dict(profile["notificationPrefs"] or default_notifications_for_role(profile["role"]))
+        for k, v in payload.items():
+            if k in allowed and isinstance(v, bool):
+                prefs[k] = v
+        now_iso = datetime.now(timezone.utc).isoformat()
+        updated = get_user_store(settings.FROSTLINK_DYNAMODB_TABLE).update_fields(
+            user_id=actor.user_id,
+            fields={"notificationPrefs": prefs},
+            now_iso=now_iso,
+        )
+        return _ddb_to_safe_dict(updated)
+
     user = UserProfile.objects.filter(user_id=actor.user_id).first()
     if not user:
         raise AppError(404, "USER_NOT_FOUND", "User profile record not found.")
