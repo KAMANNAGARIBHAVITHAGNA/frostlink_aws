@@ -84,7 +84,18 @@ export function App() {
     stage: ReliefStage;
   } | null>(null);
 
-  const activeActor = actors.find((a) => a.key === actorKey) ?? null;
+  const activeActor: DemoActor | null =
+    actors.find((a) => a.key === actorKey) ??
+    (profile
+      ? {
+          key: '',
+          userId: profile.userId,
+          displayName: profile.displayName,
+          role: profile.role,
+          scopeId: profile.scopeId || undefined,
+          isDemo: profile.isDemo,
+        }
+      : null);
 
   const showToast = useCallback(
     (msg: string, tone: 'success' | 'error' = 'success', stage?: ReliefStage) => {
@@ -160,6 +171,26 @@ export function App() {
       if (!token) {
         window.location.replace('/login');
         return;
+      }
+      const pendingRaw = window.localStorage.getItem('frostlink_pending_onboarding');
+      if (pendingRaw) {
+        window.localStorage.removeItem('frostlink_pending_onboarding');
+        try {
+          const pending = JSON.parse(pendingRaw) as { role?: string; scopeId?: string };
+          if (pending.role) {
+            api
+              .completeOnboarding({ role: pending.role, scopeId: pending.scopeId || undefined })
+              .catch(() => {
+                // Already onboarded or rejected server-side; continue loading profile
+              })
+              .finally(() => {
+                loadAll('');
+              });
+            return;
+          }
+        } catch {
+          // Ignore malformed JSON and continue loading
+        }
       }
       loadAll('');
       return;
@@ -328,7 +359,9 @@ export function App() {
             </button>
             <span className="font-semibold text-[#2F4534] lg:hidden">FrostLink</span>
             <span className="hidden text-xs font-medium text-[#5E755F] sm:inline">
-              Demo Mode · Switch role to test permissions:
+              {isCognitoConfigured()
+                ? 'Amazon Cognito · Role-Enforced Workspace'
+                : 'Demo Mode · Switch role to test permissions:'}
             </span>
           </div>
 

@@ -92,6 +92,16 @@ export default function SignupPage() {
     setBusy(true);
     try {
       if (useCognito) {
+        const chosenScope =
+          role === 'COLLECTION_COORDINATOR' || role === 'SHELTER_COORDINATOR' ? scopeId : '';
+        try {
+          window.localStorage.setItem(
+            'frostlink_pending_onboarding',
+            JSON.stringify({ role, scopeId: chosenScope }),
+          );
+        } catch {
+          // Ignore storage quota issues
+        }
         const res = await cognitoSignUp({
           email: email.trim(),
           password,

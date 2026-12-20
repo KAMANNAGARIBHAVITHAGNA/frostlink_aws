@@ -10,6 +10,7 @@ urlpatterns = [
     path("demo/actors", views.demo_actors),
     path("demo/reset", views.demo_reset),
     path("me", views.me),
+    path("me/onboarding", views.me_onboarding),
     path("me/profile", views.me_profile),
     path("me/notifications", views.me_notifications),
     path("admin/users", views.admin_users),

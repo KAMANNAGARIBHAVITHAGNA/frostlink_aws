@@ -130,6 +130,12 @@ export const api = {
   getMe: (actorKey?: string) =>
     request<{ user: UserProfile }>('/api/me', { actorKey }),
 
+  completeOnboarding: (payload: { role: string; scopeId?: string }) =>
+    request<{ user: UserProfile }>('/api/me/onboarding', {
+      method: 'POST',
+      body: payload,
+    }),
+
   updateMyProfile: (payload: { fullName?: string; displayName?: string; phone?: string }, actorKey?: string) =>
     request<{ user: UserProfile }>('/api/me/profile', {
       method: 'PATCH',

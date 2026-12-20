@@ -255,6 +255,60 @@ def update_own_profile(actor: Actor, payload: dict, correlation_id: str) -> dict
     return user.to_safe_dict()
 
 
+def complete_onboarding(actor: Actor, payload: dict, correlation_id: str) -> dict:
+    """One-time initial role selection for newly registered Cognito users (never allows ADMIN)."""
+    role = str(payload.get("role") or "VOLUNTEER").upper()
+    if role not in SELF_REGISTER_ROLES:
+        raise AppError(
+            403,
+            "FORBIDDEN_ROLE",
+            "Self-registration is limited to Volunteer, Collection Coordinator, or Shelter Coordinator.",
+        )
+
+    scope_id = str(payload.get("scopeId") or "").strip()[:64]
+    if role == "VOLUNTEER":
+        scope_id = ""
+
+    # Ensure profile exists first
+    get_profile_for_actor(actor)
+    user = UserProfile.objects.filter(user_id=actor.user_id).first()
+    if not user:
+        raise AppError(404, "USER_NOT_FOUND", "User profile record not found.")
+
+    already_onboarded = AuditEvent.objects.filter(
+        target_entity_type="USER",
+        target_entity_id=user.user_id,
+        action="USER_ROLE_ONBOARDED",
+    ).exists()
+    if already_onboarded:
+        raise AppError(
+            403,
+            "ALREADY_ONBOARDED",
+            "Initial role selection has already been completed. Contact an administrator to change roles.",
+        )
+
+    prev_state = f"{user.role}/{user.scope_id}"
+    user.role = role
+    user.scope_id = scope_id
+    user.notification_prefs = default_notifications_for_role(role)
+    user.save()
+
+    AuditEvent.objects.create(
+        event_id=f"evt-{uuid.uuid4().hex[:10]}",
+        target_entity_type="USER",
+        target_entity_id=user.user_id,
+        action="USER_ROLE_ONBOARDED",
+        actor_id=user.user_id,
+        actor_name=user.display_name,
+        actor_role=role,
+        previous_state=prev_state,
+        new_state=f"{user.role}/{user.scope_id}",
+        correlation_id=correlation_id,
+        reason=f"Initial role selected during signup: {role}",
+    )
+    return user.to_safe_dict()
+
+
 def update_own_notifications(actor: Actor, payload: dict, correlation_id: str) -> dict:
     user = UserProfile.objects.filter(user_id=actor.user_id).first()
     if not user:
