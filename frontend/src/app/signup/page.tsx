@@ -11,6 +11,7 @@ import {
   EyeOff,
   HeartHandshake,
   Home,
+  ShieldCheck,
   Snowflake,
   Warehouse,
 } from 'lucide-react';
@@ -22,7 +23,9 @@ import {
   isCognitoConfigured,
 } from '../../lib/cognito';
 
-type SignupRole = 'VOLUNTEER' | 'COLLECTION_COORDINATOR' | 'SHELTER_COORDINATOR';
+type SignupRole = 'VOLUNTEER' | 'COLLECTION_COORDINATOR' | 'SHELTER_COORDINATOR' | 'ADMIN';
+
+const SUPER_ADMIN_EMAIL = 'puttasujith265@gmail.com';
 
 const ROLE_OPTIONS: Array<{
   role: SignupRole;
@@ -66,6 +69,17 @@ export default function SignupPage() {
   const [verifyCode, setVerifyCode] = useState('');
   const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
   const useCognito = isCognitoConfigured();
+  const isSuperAdminEmail = email.trim().toLowerCase() === SUPER_ADMIN_EMAIL;
+
+  useEffect(() => {
+    if (isSuperAdminEmail && role !== 'ADMIN') {
+      setRole('ADMIN');
+      setScopeId('');
+    } else if (!isSuperAdminEmail && role === 'ADMIN') {
+      setRole('VOLUNTEER');
+      setScopeId('');
+    }
+  }, [isSuperAdminEmail, role]);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.localStorage.getItem(SESSION_STORAGE_KEY)) {
@@ -92,15 +106,23 @@ export default function SignupPage() {
     setBusy(true);
     try {
       if (useCognito) {
-        const chosenScope =
-          role === 'COLLECTION_COORDINATOR' || role === 'SHELTER_COORDINATOR' ? scopeId : '';
-        try {
-          window.localStorage.setItem(
-            'frostlink_pending_onboarding',
-            JSON.stringify({ role, scopeId: chosenScope }),
-          );
-        } catch {
-          // Ignore storage quota issues
+        if (!isSuperAdminEmail && role !== 'ADMIN') {
+          const chosenScope =
+            role === 'COLLECTION_COORDINATOR' || role === 'SHELTER_COORDINATOR' ? scopeId : '';
+          try {
+            window.localStorage.setItem(
+              'frostlink_pending_onboarding',
+              JSON.stringify({ role, scopeId: chosenScope }),
+            );
+          } catch {
+            // Ignore storage quota issues
+          }
+        } else {
+          try {
+            window.localStorage.removeItem('frostlink_pending_onboarding');
+          } catch {
+            // Ignore storage quota issues
+          }
         }
         const res = await cognitoSignUp({
           email: email.trim(),
@@ -242,10 +264,10 @@ export default function SignupPage() {
             </form>
           ) : (
           <form onSubmit={handleSubmit} className="mt-7 space-y-6">
-            {/* Role selection cards (Admin is invite-only and never selectable) */}
+            {/* Role selection cards (Admin is invite-only; unlocks for verified Super Admin email) */}
             <div>
               <div className="mb-2.5 text-xs font-semibold text-[#2F4534]">Select your role</div>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              <div className={`grid grid-cols-1 gap-3 ${isSuperAdminEmail ? 'md:grid-cols-2 lg:grid-cols-4' : 'md:grid-cols-3'}`}>
                 {ROLE_OPTIONS.map((opt) => {
                   const Icon = opt.Icon;
                   const active = role === opt.role;
@@ -281,7 +303,36 @@ export default function SignupPage() {
                     </button>
                   );
                 })}
+                {isSuperAdminEmail && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRole('ADMIN');
+                      setScopeId('');
+                    }}
+                    className={`rounded-[18px] border p-4 text-left transition-all ${
+                      role === 'ADMIN'
+                        ? 'border-[#2F4534] bg-[#2F4534] text-[#F9F2E9]'
+                        : 'border-[#D4DFCE] bg-[#F9F2E9]/50 text-[#2F4534] hover:border-[#2F4534]/50'
+                    }`}
+                  >
+                    <ShieldCheck className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
+                    <div className="mt-3 text-sm font-semibold">Platform Administrator</div>
+                    <p
+                      className={`mt-1 text-xs leading-relaxed ${
+                        role === 'ADMIN' ? 'text-[#D3E0CF]' : 'text-[#5E755F]'
+                      }`}
+                    >
+                      Full platform control, user role management, and audit visibility.
+                    </p>
+                  </button>
+                )}
               </div>
+              {isSuperAdminEmail && (
+                <p className="mt-2 text-xs font-medium text-[#2F4534]">
+                  Super Admin email recognized — your account will receive Platform Administrator access after email verification.
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
