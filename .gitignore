@@ -37,3 +37,8 @@ npm-debug.log*
 
 # Local personal demo script (ignored by git)
 YOUTUBE_DEMO_SCRIPT.md
+
+# Local teammate contribution drafts (only team leader file is tracked)
+docs/team/CONTRIBUTION_K_BHAVITHAGNA.md
+docs/team/CONTRIBUTION_SESANK_BURUGUPALLI.md
+docs/team/CONTRIBUTION_SAI_SUHAS_KURAPATI.md
