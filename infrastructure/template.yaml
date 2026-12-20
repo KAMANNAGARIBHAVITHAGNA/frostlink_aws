@@ -145,6 +145,7 @@ Resources:
           - Authorization
           - Idempotency-Key
           - x-correlation-id
+          - x-demo-actor
         ExposeHeaders:
           - x-correlation-id
           - x-idempotency-replayed
@@ -201,6 +202,14 @@ Resources:
             Method: GET
             Auth:
               Authorizer: NONE
+        ApiOptionsV1:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FrostLinkHttpApi
+            Path: /api/v1/{proxy+}
+            Method: OPTIONS
+            Auth:
+              Authorizer: NONE
         ApiProxyV1:
           Type: HttpApi
           Properties:
@@ -213,6 +222,14 @@ Resources:
             ApiId: !Ref FrostLinkHttpApi
             Path: /api/health
             Method: GET
+            Auth:
+              Authorizer: NONE
+        ApiOptions:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FrostLinkHttpApi
+            Path: /api/{proxy+}
+            Method: OPTIONS
             Auth:
               Authorizer: NONE
         ApiProxy:
