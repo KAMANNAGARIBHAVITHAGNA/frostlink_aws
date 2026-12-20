@@ -1,7 +1,7 @@
 import { ArrowUpRight, Plus, ShieldCheck } from 'lucide-react';
 import { PriorityBadge, RequestStatusBadge } from '../components/StatusBadge';
 import { ITEM_LABELS, formatTime } from '../lib/format';
-import type { AuditEvent, InventoryItem, OverviewSummary, ShelterRequest } from '../types';
+import type { AuditEvent, DemoActor, InventoryItem, OverviewSummary, ShelterRequest } from '../types';
 
 export type NavTab =
   | 'overview'
@@ -15,6 +15,7 @@ export type NavTab =
   | 'settings';
 
 interface Props {
+  actor: DemoActor;
   summary: OverviewSummary | null;
   inventory: InventoryItem[];
   requests: ShelterRequest[];
@@ -22,39 +23,88 @@ interface Props {
   onNavigate: (tab: NavTab) => void;
 }
 
-export function OverviewView({ summary, inventory, requests, events, onNavigate }: Props) {
-  const openRequests = requests.filter((r) => r.status === 'OPEN').slice(0, 5);
+export function OverviewView({ actor, summary, inventory, requests, events, onNavigate }: Props) {
+  const isVolunteer = actor.role === 'VOLUNTEER';
+  const isCollectionCoord = actor.role === 'COLLECTION_COORDINATOR';
+  const isShelterCoord = actor.role === 'SHELTER_COORDINATOR';
+  const isAdmin = actor.role === 'ADMIN';
+
+  const canManageInventory = isCollectionCoord || isAdmin;
+  const canManageRequests = isShelterCoord || isAdmin;
+  const canReserve = isVolunteer || isAdmin;
+
+  const scopedInventory =
+    isCollectionCoord && actor.scopeId
+      ? inventory.filter((item) => item.pointId === actor.scopeId)
+      : inventory;
+
+  const scopedRequests =
+    isShelterCoord && actor.scopeId
+      ? requests.filter((r) => r.shelterId === actor.scopeId)
+      : requests;
+
+  const openRequests = scopedRequests.filter((r) => r.status === 'OPEN').slice(0, 5);
   const recentEvents = events.slice(0, 6);
+
+  const subtitle = isShelterCoord
+    ? "Track your shelter's needs, incoming allocations, and delivery updates."
+    : isCollectionCoord
+      ? "Monitor your hub's usable stock, reservations, and dispatch history."
+      : isVolunteer
+        ? 'Browse urgent winter needs and reserve pickups reliably.'
+        : 'Everything hubs, shelters, and volunteers are moving—in one calm place.';
 
   return (
     <div className="space-y-6">
-      {/* Editorial header matching reference screenshot */}
+      {/* Editorial header tailored to the active role */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-[30px] leading-tight font-semibold tracking-[-0.03em] text-[#2F4534] sm:text-[34px]">
             Relief Dashboard
           </h1>
-          <p className="mt-1 text-sm text-[#5E755F]">
-            Everything hubs, shelters, and volunteers are moving—in one calm place.
-          </p>
+          <p className="mt-1 text-sm text-[#5E755F]">{subtitle}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => onNavigate('explore')}
-            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[#2F4534] px-5 text-sm font-medium text-[#F9F2E9] transition-colors hover:bg-[#3E5A44]"
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            Reserve Pickup
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('concurrency')}
-            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-[#2F4534] bg-transparent px-5 text-sm font-medium text-[#2F4534] transition-colors hover:bg-[#E4ECE0]"
-          >
-            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-            Rush Test
-          </button>
+          {canReserve && (
+            <>
+              <button
+                type="button"
+                onClick={() => onNavigate('explore')}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[#2F4534] px-5 text-sm font-medium text-[#F9F2E9] transition-colors hover:bg-[#3E5A44]"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Reserve Pickup
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('concurrency')}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-[#2F4534] bg-transparent px-5 text-sm font-medium text-[#2F4534] transition-colors hover:bg-[#E4ECE0]"
+              >
+                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                Rush Test
+              </button>
+            </>
+          )}
+          {isCollectionCoord && (
+            <button
+              type="button"
+              onClick={() => onNavigate('inventory')}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[#2F4534] px-5 text-sm font-medium text-[#F9F2E9] transition-colors hover:bg-[#3E5A44]"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Manage Inventory
+            </button>
+          )}
+          {isShelterCoord && (
+            <button
+              type="button"
+              onClick={() => onNavigate('requests')}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[#2F4534] px-5 text-sm font-medium text-[#F9F2E9] transition-colors hover:bg-[#3E5A44]"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              New Shelter Request
+            </button>
+          )}
         </div>
       </div>
 
@@ -63,7 +113,9 @@ export function OverviewView({ summary, inventory, requests, events, onNavigate 
         {/* Hero Card: Deep Matcha Forest Green */}
         <button
           type="button"
-          onClick={() => onNavigate('inventory')}
+          onClick={() =>
+            onNavigate(canManageInventory ? 'inventory' : canReserve ? 'explore' : 'requests')
+          }
           className="group relative flex min-h-[158px] flex-col justify-between overflow-hidden rounded-[22px] bg-[linear-gradient(145deg,#2F4534_0%,#1D3222_100%)] p-5 text-left text-[#F9F2E9] shadow-[0_18px_40px_-20px_rgba(29,50,34,0.5)] transition-transform duration-300 hover:-translate-y-0.5"
         >
           <div className="flex items-start justify-between gap-2">
@@ -88,7 +140,7 @@ export function OverviewView({ summary, inventory, requests, events, onNavigate 
         {/* Card 2 */}
         <button
           type="button"
-          onClick={() => onNavigate('requests')}
+          onClick={() => onNavigate(canManageRequests ? 'requests' : canReserve ? 'explore' : 'audit')}
           className="group flex min-h-[158px] flex-col justify-between rounded-[22px] border border-[#D4DFCE] bg-white p-5 text-left transition-all duration-300 hover:-translate-y-0.5 hover:border-[#2F4534]/50"
         >
           <div className="flex items-start justify-between gap-2">
@@ -110,7 +162,7 @@ export function OverviewView({ summary, inventory, requests, events, onNavigate 
         {/* Card 3 */}
         <button
           type="button"
-          onClick={() => onNavigate('pickups')}
+          onClick={() => onNavigate(canReserve ? 'pickups' : 'audit')}
           className="group flex min-h-[158px] flex-col justify-between rounded-[22px] border border-[#D4DFCE] bg-white p-5 text-left transition-all duration-300 hover:-translate-y-0.5 hover:border-[#2F4534]/50"
         >
           <div className="flex items-start justify-between gap-2">
@@ -154,14 +206,18 @@ export function OverviewView({ summary, inventory, requests, events, onNavigate 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <section className="overflow-hidden rounded-[22px] border border-[#D4DFCE] bg-white lg:col-span-7">
           <div className="flex items-center justify-between border-b border-[#E4ECE0] px-5 py-4">
-            <h2 className="text-[16px] font-semibold text-[#2F4534]">Collection inventory</h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('inventory')}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[#C9D6C3] px-3 text-xs font-medium text-[#2F4534] transition-colors hover:bg-[#E4ECE0]"
-            >
-              Manage <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
+            <h2 className="text-[16px] font-semibold text-[#2F4534]">
+              {isCollectionCoord && actor.scopeId ? 'Your hub inventory' : 'Collection inventory'}
+            </h2>
+            {canManageInventory && (
+              <button
+                type="button"
+                onClick={() => onNavigate('inventory')}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[#C9D6C3] px-3 text-xs font-medium text-[#2F4534] transition-colors hover:bg-[#E4ECE0]"
+              >
+                Manage <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
           </div>
 
           <div className="hidden overflow-x-auto sm:block">
@@ -176,7 +232,7 @@ export function OverviewView({ summary, inventory, requests, events, onNavigate 
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E9EFE5]">
-                {inventory.map((item) => (
+                {scopedInventory.map((item) => (
                   <tr
                     key={`${item.pointId}-${item.itemType}`}
                     className="transition-colors hover:bg-[#F9F2E9]/50"
@@ -199,7 +255,7 @@ export function OverviewView({ summary, inventory, requests, events, onNavigate 
           </div>
 
           <div className="divide-y divide-[#E9EFE5] sm:hidden">
-            {inventory.map((item) => (
+            {scopedInventory.map((item) => (
               <div key={`${item.pointId}-${item.itemType}`} className="p-4">
                 <div className="flex items-start justify-between gap-2">
                   <div>
@@ -219,14 +275,26 @@ export function OverviewView({ summary, inventory, requests, events, onNavigate 
 
         <section className="overflow-hidden rounded-[22px] border border-[#D4DFCE] bg-white lg:col-span-5">
           <div className="flex items-center justify-between border-b border-[#E4ECE0] px-5 py-4">
-            <h2 className="text-[16px] font-semibold text-[#2F4534]">Open shelter needs</h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('explore')}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[#C9D6C3] px-3 text-xs font-medium text-[#2F4534] transition-colors hover:bg-[#E4ECE0]"
-            >
-              Reserve <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
+            <h2 className="text-[16px] font-semibold text-[#2F4534]">
+              {isShelterCoord && actor.scopeId ? 'Your shelter needs' : 'Open shelter needs'}
+            </h2>
+            {canManageRequests ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('requests')}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[#C9D6C3] px-3 text-xs font-medium text-[#2F4534] transition-colors hover:bg-[#E4ECE0]"
+              >
+                Manage <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            ) : canReserve ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('explore')}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[#C9D6C3] px-3 text-xs font-medium text-[#2F4534] transition-colors hover:bg-[#E4ECE0]"
+              >
+                Reserve <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            ) : null}
           </div>
           <div className="divide-y divide-[#E9EFE5]">
             {openRequests.length === 0 ? (

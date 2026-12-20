@@ -488,6 +488,7 @@ export function App() {
               >
                 {tab === 'overview' && (
                   <OverviewView
+                    actor={activeActor}
                     summary={summary}
                     inventory={inventory}
                     requests={requests}
